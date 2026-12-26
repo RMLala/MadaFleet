@@ -120,7 +120,7 @@ export const LoginScreen: React.FC = () => {
                   onClick={enterCloudMode}
                   className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-[#0D6E5E] text-white font-medium text-sm hover:bg-[#095246] transition-colors cursor-pointer px-4"
                 >
-                  <span>Entrer dans l’application</span>
+                  <span>Entrer sur le Cloud (Cloudflare V3)</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
@@ -200,28 +200,9 @@ export const LoginScreen: React.FC = () => {
               </p>
             )}
 
-            <div className="relative py-1">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-100" />
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="bg-white px-3 text-slate-400">ou</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={enterLocalMode}
-              className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-slate-800 font-medium text-sm hover:bg-slate-50 transition-colors cursor-pointer px-4"
-            >
-              <WifiOff className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>Continuer en mode hors ligne</span>
-              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-
-            {!isOnline && (
+            {!isOnline && !licenseInfo.cloudUnlocked && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                Aucun réseau détecté. Toutes vos données restent sauvegardées localement sur cet appareil.
+                Connexion Internet requise pour la première activation de l’essai ou de la licence Cloudflare AppForge.
               </p>
             )}
           </div>
