@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import type jsPDF from 'jspdf';
 import {
   AlertTriangle,
   Archive,
   CalendarPlus,
   CheckCircle2,
+  Eye,
   FileSignature,
-  FileText,
   KeyRound,
   Plus,
   Search,
@@ -17,6 +18,7 @@ import {
   FUEL_LEVELS,
   RESERVATION_STATUS_LABELS,
   addDaysISO,
+  buildShareMessage,
   computePaymentTotals,
   computeReservationPricing,
   datesOverlap,
@@ -28,9 +30,10 @@ import {
   generateId,
   todayISO,
 } from '../lib/format';
-import { generateContractPdf, generateInvoicePdf } from '../lib/pdfGenerator';
+import { buildInvoicePdfDoc } from '../lib/pdfGenerator';
 import type { Reservation, ReservationStatus } from '../types';
 import { Modal } from './ui/Modal';
+import { PdfPreviewModal } from './ui/PdfPreviewModal';
 
 interface Props {
   autoOpenNew?: boolean;
@@ -56,15 +59,30 @@ export const ReservationsView: React.FC<Props> = ({
     isAdmin,
   } = useApp();
 
+  const activeTvaRate = agency.tvaEnabled ? agency.tvaRate : 0;
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'actives' | ReservationStatus | 'archives'>('actives');
+  const [driverFilter, setDriverFilter] = useState<'tous' | 'avec' | 'sans'>('tous');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'due_desc'>('date_desc');
 
   const [showNewModal, setShowNewModal] = useState(false);
   const [extendTarget, setExtendTarget] = useState<Reservation | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<Reservation | null>(null);
   const [checkinTarget, setCheckinTarget] = useState<Reservation | null>(null);
 
-  // Create form
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    filename: string;
+    doc: jsPDF;
+    share?: {
+      subject: string;
+      body: string;
+      whatsappUrl: string;
+      gmailUrl: string;
+    } | null;
+  } | null>(null);
+
   const [form, setForm] = useState({
     vehicleId: '',
     clientId: '',
@@ -75,17 +93,12 @@ export const ReservationsView: React.FC<Props> = ({
     discount: 0,
   });
 
-  // Extend form
   const [extendEndDate, setExtendEndDate] = useState('');
-
-  // Check-out form
   const [checkoutForm, setCheckoutForm] = useState({
     checkoutKm: 0,
     checkoutFuel: 'Plein',
     checkoutNotes: '',
   });
-
-  // Check-in form
   const [checkinForm, setCheckinForm] = useState({
     checkinKm: 0,
     checkinFuel: 'Plein',
@@ -136,7 +149,7 @@ export const ReservationsView: React.FC<Props> = ({
   }, [maintenance, form.vehicleId, form.startDate, form.endDate]);
 
   const newPricing = useMemo(() => {
-    if (!selectedVehicle) return { days: 1, subtotal: 0, totalAmount: 0 };
+    if (!selectedVehicle) return { days: 1, subtotal: 0, totalHT: 0, taxRate: activeTvaRate, taxAmount: 0, totalAmount: 0 };
     return computeReservationPricing({
       startDate: form.startDate,
       endDate: form.endDate,
@@ -144,8 +157,9 @@ export const ReservationsView: React.FC<Props> = ({
       dailyRate: selectedVehicle.dailyRate,
       driverRate: selectedVehicle.driverRate,
       discount: form.discount,
+      taxRate: activeTvaRate,
     });
-  }, [selectedVehicle, form.startDate, form.endDate, form.withDriver, form.discount]);
+  }, [selectedVehicle, form.startDate, form.endDate, form.withDriver, form.discount, activeTvaRate]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,6 +195,8 @@ export const ReservationsView: React.FC<Props> = ({
       driverRate: selectedVehicle.driverRate,
       depositExpected: selectedVehicle.depositAmount,
       subtotal: newPricing.subtotal,
+      taxRate: newPricing.taxRate,
+      taxAmount: newPricing.taxAmount,
       extensionDays: 0,
       extensionFee: 0,
       lateHours: 0,
@@ -229,6 +245,7 @@ export const ReservationsView: React.FC<Props> = ({
       return;
     }
     const extraDays = daysBetweenInclusive(extendTarget.endDate, extendEndDate) - 1;
+    const rate = extendTarget.taxRate ?? activeTvaRate;
     const pricing = computeReservationPricing({
       startDate: extendTarget.startDate,
       endDate: extendEndDate,
@@ -239,6 +256,7 @@ export const ReservationsView: React.FC<Props> = ({
       fuelFee: extendTarget.fuelFee,
       damageFee: extendTarget.damageFee,
       discount: extendTarget.discount,
+      taxRate: rate,
     });
     await saveReservation({
       ...extendTarget,
@@ -246,6 +264,8 @@ export const ReservationsView: React.FC<Props> = ({
       extensionDays: (extendTarget.extensionDays || 0) + extraDays,
       extensionFee: (extendTarget.extensionFee || 0) + extraDays * pricing.dailyTotal,
       subtotal: pricing.subtotal,
+      taxRate: pricing.taxRate,
+      taxAmount: pricing.taxAmount,
       totalAmount: pricing.totalAmount,
     });
     pushToast(`Prolongation confirmée (+${extraDays} jour(s)).`);
@@ -306,6 +326,7 @@ export const ReservationsView: React.FC<Props> = ({
     e.preventDefault();
     if (!checkinTarget) return;
     const lateFee = checkinForm.lateHours * agency.lateFeePerHour;
+    const rate = checkinTarget.taxRate ?? activeTvaRate;
     const pricing = computeReservationPricing({
       startDate: checkinTarget.startDate,
       endDate: checkinTarget.endDate,
@@ -316,6 +337,7 @@ export const ReservationsView: React.FC<Props> = ({
       fuelFee: checkinForm.fuelFee,
       damageFee: checkinForm.damageFee,
       discount: checkinTarget.discount,
+      taxRate: rate,
     });
     await saveReservation({
       ...checkinTarget,
@@ -329,13 +351,15 @@ export const ReservationsView: React.FC<Props> = ({
       checkinNotes: checkinForm.checkinNotes,
       checkinDate: todayISO(),
       subtotal: pricing.subtotal,
+      taxRate: pricing.taxRate,
+      taxAmount: pricing.taxAmount,
       totalAmount: pricing.totalAmount,
     });
     pushToast('Retour enregistré — véhicule libéré.');
     setCheckinTarget(null);
   };
 
-  const handleDownloadInvoice = async (r: Reservation) => {
+  const handlePreviewInvoice = async (r: Reservation) => {
     const v = vehicles.find((x) => x.id === r.vehicleId);
     const c = clients.find((x) => x.id === r.clientId);
     if (!v || !c) return;
@@ -350,37 +374,76 @@ export const ReservationsView: React.FC<Props> = ({
         invoiceIssuedAt: todayISO(),
       };
     }
-    generateInvoicePdf({ agency, reservation: updated, vehicle: v, client: c, payments });
-  };
-
-  const handleDownloadContract = (r: Reservation) => {
-    const v = vehicles.find((x) => x.id === r.vehicleId);
-    const c = clients.find((x) => x.id === r.clientId);
-    if (!v || !c) return;
-    generateContractPdf({ agency, reservation: r, vehicle: v, client: c });
+    const { doc, filename } = buildInvoicePdfDoc({ agency, reservation: updated, vehicle: v, client: c, payments });
+    const paidNet = computePaymentTotals(updated.id, payments).paidNet;
+    const share = buildShareMessage({
+      agency,
+      reservation: updated,
+      vehicle: v,
+      client: c,
+      allReservations: reservations,
+      paidNet,
+      kind: 'facture',
+    });
+    const ref = updated.invoiceNumber || updated.provisionalInvoiceNumber || updated.code;
+    setPreviewDoc({
+      title: `Facture ${ref}`,
+      filename,
+      doc,
+      share,
+    });
   };
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    return reservations
-      .filter((r) => {
-        if (statusFilter === 'archives') {
-          if (!r.archived) return false;
-        } else {
-          if (r.archived) return false;
-          if (statusFilter === 'actives') {
-            if (r.status === 'annulee') return false;
-          } else if (r.status !== statusFilter) return false;
-        }
-        if (!q) return true;
-        const v = vehicles.find((x) => x.id === r.vehicleId);
-        const c = clients.find((x) => x.id === r.clientId);
-        return `${r.code} ${v?.brand || ''} ${v?.model || ''} ${v?.plate || ''} ${c?.fullName || ''}`
-          .toLowerCase()
-          .includes(q);
-      })
-      .sort((a, b) => b.startDate.localeCompare(a.startDate));
-  }, [reservations, vehicles, clients, search, statusFilter]);
+    const list = reservations.filter((r) => {
+      if (statusFilter === 'archives') {
+        if (!r.archived) return false;
+      } else {
+        if (r.archived) return false;
+        if (statusFilter === 'actives') {
+          if (r.status === 'annulee') return false;
+        } else if (r.status !== statusFilter) return false;
+      }
+      if (driverFilter === 'avec' && !r.withDriver) return false;
+      if (driverFilter === 'sans' && r.withDriver) return false;
+      if (!q) return true;
+      const v = vehicles.find((x) => x.id === r.vehicleId);
+      const c = clients.find((x) => x.id === r.clientId);
+      return `${r.code} ${v?.brand || ''} ${v?.model || ''} ${v?.plate || ''} ${c?.fullName || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') return a.startDate.localeCompare(b.startDate);
+      if (sortBy === 'amount_desc') return b.totalAmount - a.totalAmount;
+      if (sortBy === 'due_desc') {
+        const dueA = Math.max(0, a.totalAmount - computePaymentTotals(a.id, payments).paidNet);
+        const dueB = Math.max(0, b.totalAmount - computePaymentTotals(b.id, payments).paidNet);
+        return dueB - dueA;
+      }
+      return b.startDate.localeCompare(a.startDate);
+    });
+  }, [reservations, vehicles, clients, payments, search, statusFilter, driverFilter, sortBy]);
+
+  const summaryTotals = useMemo(() => {
+    return filtered.reduce(
+      (acc, r) => {
+        const tva = r.taxAmount || 0;
+        const ht = Math.max(0, r.totalAmount - tva);
+        const paid = computePaymentTotals(r.id, payments).paidNet;
+        const due = Math.max(0, r.totalAmount - paid);
+        return {
+          ht: acc.ht + ht,
+          tva: acc.tva + tva,
+          ttc: acc.ttc + r.totalAmount,
+          paid: acc.paid + paid,
+          due: acc.due + due,
+        };
+      },
+      { ht: 0, tva: 0, ttc: 0, paid: 0, due: 0 }
+    );
+  }, [filtered, payments]);
 
   return (
     <div className="space-y-6">
@@ -388,7 +451,7 @@ export const ReservationsView: React.FC<Props> = ({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Réservations & États des lieux</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Contrôle anti-double réservation, option chauffeur, prolongation, départ et retour complets.
+            Contrôle anti-double réservation, TVA ({agency.tvaEnabled ? `${agency.tvaRate}%` : 'désactivée'}), départ/retour et aperçu PDF.
           </p>
         </div>
         <button
@@ -401,18 +464,40 @@ export const ReservationsView: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row md:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Réf., plaque, véhicule, client..."
-            className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm"
-          />
+      {/* Filters & Sort aligned on mobile */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="relative sm:col-span-2">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Réf., plaque, véhicule, client..."
+              className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm"
+            />
+          </div>
+          <select
+            value={driverFilter}
+            onChange={(e) => setDriverFilter(e.target.value as typeof driverFilter)}
+            className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+          >
+            <option value="tous">Avec & sans chauffeur</option>
+            <option value="avec">Avec chauffeur</option>
+            <option value="sans">Sans chauffeur</option>
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+          >
+            <option value="date_desc">Tri : Départ récent</option>
+            <option value="date_asc">Tri : Départ ancien</option>
+            <option value="amount_desc">Tri : Montant TTC ↓</option>
+            <option value="due_desc">Tri : Reste dû ↓</option>
+          </select>
         </div>
+
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
           {([
             ['actives', 'Actives'],
@@ -426,7 +511,7 @@ export const ReservationsView: React.FC<Props> = ({
               key={k}
               type="button"
               onClick={() => setStatusFilter(k)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer min-h-[34px] ${
                 statusFilter === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
               }`}
             >
@@ -435,6 +520,34 @@ export const ReservationsView: React.FC<Props> = ({
           ))}
         </div>
       </div>
+
+      {/* Totals Summary Bar */}
+      {filtered.length > 0 && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div>
+            <div className="text-slate-500">Total HT ({filtered.length})</div>
+            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.ht)}</div>
+          </div>
+          <div>
+            <div className="text-slate-500">TVA cumulée</div>
+            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.tva)}</div>
+          </div>
+          <div>
+            <div className="text-slate-500">Total TTC</div>
+            <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.ttc)}</div>
+          </div>
+          <div>
+            <div className="text-slate-500">Encaissé</div>
+            <div className="font-mono font-semibold text-[#0D6E5E] tabular-nums mt-0.5">{formatAr(summaryTotals.paid)}</div>
+          </div>
+          <div>
+            <div className="text-slate-500">Reste dû</div>
+            <div className={`font-mono font-semibold tabular-nums mt-0.5 ${summaryTotals.due > 0 ? 'text-amber-700' : 'text-[#0D6E5E]'}`}>
+              {formatAr(summaryTotals.due)}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* List */}
       {filtered.length === 0 ? (
@@ -486,7 +599,7 @@ export const ReservationsView: React.FC<Props> = ({
                     <div className="text-xs text-slate-600 tabular-nums">
                       <span className="font-mono">{v?.plate}</span> · {formatDateFR(r.startDate)} → {formatDateFR(r.endDate)} ({days} j)
                       {r.invoiceStatus !== 'aucune' && (
-                        <> · Facture : <span className="font-mono">{r.invoiceNumber || r.provisionalInvoiceNumber}</span>{r.invoiceStatus === 'provisoire' ? ' (provisoire)' : ''}</>
+                        <> · Facture : <span className="font-mono">{r.invoiceNumber || r.provisionalInvoiceNumber}</span>{r.invoiceStatus === 'provisoire' ? ' (prov.)' : ''}</>
                       )}
                     </div>
                   </div>
@@ -496,6 +609,7 @@ export const ReservationsView: React.FC<Props> = ({
                       {formatAr(r.totalAmount)}
                     </div>
                     <div className="text-xs text-slate-500 font-mono tabular-nums">
+                      {r.taxAmount ? `TVA ${r.taxRate ?? agency.tvaRate}% : ${formatAr(r.taxAmount)} · ` : ''}
                       Payé : {formatAr(pay.paidNet)}
                       {due > 0 ? <span className="text-amber-700 font-medium"> · Reste : {formatAr(due)}</span> : <span className="text-[#0D6E5E]"> · Soldé</span>}
                     </div>
@@ -546,19 +660,19 @@ export const ReservationsView: React.FC<Props> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => (onOpenDocuments ? onOpenDocuments(r.id) : handleDownloadContract(r))}
+                    onClick={() => onOpenDocuments?.(r.id)}
                     className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
                   >
                     <FileSignature className="w-3.5 h-3.5" />
-                    <span>{r.contractSigned ? 'Contrat signé' : 'Signer contrat'}</span>
+                    <span>{r.contractSigned ? 'Signatures / Docs' : 'Signer'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDownloadInvoice(r)}
+                    onClick={() => handlePreviewInvoice(r)}
                     className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
                   >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Facture PDF</span>
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Aperçu & Envoi</span>
                   </button>
                   {r.status === 'confirmee' && (
                     <button
@@ -592,7 +706,7 @@ export const ReservationsView: React.FC<Props> = ({
         open={showNewModal}
         onClose={() => setShowNewModal(false)}
         title="Nouvelle réservation"
-        subtitle="Vérification automatique anti-double réservation et blocages maintenance."
+        subtitle="Vérification automatique anti-double réservation et calcul TVA."
       >
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -686,7 +800,6 @@ export const ReservationsView: React.FC<Props> = ({
             />
           </label>
 
-          {/* Conflict / availability banners */}
           {overlapErrors.length > 0 && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -710,9 +823,21 @@ export const ReservationsView: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-sm">
-            <span className="text-slate-600">Total estimé ({newPricing.days} j) · Caution : {formatAr(selectedVehicle?.depositAmount || 0)}</span>
-            <span className="text-lg font-bold font-mono text-slate-900 tabular-nums">{formatAr(newPricing.totalAmount)}</span>
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
+            <div className="flex justify-between text-slate-600">
+              <span>Sous-total HT ({newPricing.days} j)</span>
+              <span className="font-mono tabular-nums">{formatAr(newPricing.totalHT)}</span>
+            </div>
+            {agency.tvaEnabled && (
+              <div className="flex justify-between text-slate-600">
+                <span>TVA ({newPricing.taxRate}%)</span>
+                <span className="font-mono tabular-nums">{formatAr(newPricing.taxAmount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-200">
+              <span>Total TTC · Caution : {formatAr(selectedVehicle?.depositAmount || 0)}</span>
+              <span className="font-mono tabular-nums">{formatAr(newPricing.totalAmount)}</span>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -832,7 +957,7 @@ export const ReservationsView: React.FC<Props> = ({
         open={!!checkinTarget}
         onClose={() => setCheckinTarget(null)}
         title={`Retour (Check-in) — ${checkinTarget?.code || ''}`}
-        subtitle="Les frais de retard et carburant manquant sont calculés automatiquement."
+        subtitle="Les frais de retard, carburant manquant et TVA sont calculés automatiquement."
       >
         {checkinTarget && (
           <form onSubmit={handleConfirmCheckin} className="space-y-4">
@@ -917,6 +1042,7 @@ export const ReservationsView: React.FC<Props> = ({
                     fuelFee: checkinForm.fuelFee,
                     damageFee: checkinForm.damageFee,
                     discount: checkinTarget.discount,
+                    taxRate: checkinTarget.taxRate ?? activeTvaRate,
                   }).totalAmount
                 )}
               </span>
@@ -932,6 +1058,16 @@ export const ReservationsView: React.FC<Props> = ({
           </form>
         )}
       </Modal>
+
+      <PdfPreviewModal
+        open={!!previewDoc}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc?.title || ''}
+        doc={previewDoc?.doc || null}
+        filename={previewDoc?.filename || 'facture.pdf'}
+        share={previewDoc?.share || null}
+        onCopied={() => pushToast('Texte d’envoi copié.', 'success')}
+      />
     </div>
   );
 };

@@ -12,18 +12,27 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        useCredentials: true,
+        includeAssets: [
+          'favicon.ico',
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'manifest.webmanifest',
+        ],
         manifest: {
           id: '/',
           name: 'MadaFleet — Gestion de Location',
           short_name: 'MadaFleet',
-          description: 'Gestion offline-first d\'agence de location de voitures à Madagascar (Ariary, contrats signés, factures PDF et synchronisation cloud).',
+          description: 'Gestion offline-first d\'agence de location de voitures à Madagascar (Ariary, TVA, contrats signés, factures PDF et synchronisation cloud).',
           lang: 'fr',
           theme_color: '#0D6E5E',
           background_color: '#F7F8FA',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/',
+          start_url: '/?source=pwa',
           scope: '/',
           icons: [
             {
@@ -47,7 +56,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2,webmanifest}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {

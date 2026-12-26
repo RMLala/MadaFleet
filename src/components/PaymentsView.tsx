@@ -1,24 +1,43 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import type jsPDF from 'jspdf';
+import { Download, Eye, Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import {
   PAYMENT_METHOD_LABELS,
   PAYMENT_TYPE_LABELS,
+  buildShareMessage,
+  computePaymentTotals,
   exportToCsv,
   formatAr,
   formatDateFR,
   generateId,
   todayISO,
 } from '../lib/format';
-import type { PaymentMethod, PaymentType } from '../types';
+import { buildPaymentReceiptPdfDoc } from '../lib/pdfGenerator';
+import type { Payment, PaymentMethod, PaymentType } from '../types';
 import { Modal } from './ui/Modal';
+import { PdfPreviewModal } from './ui/PdfPreviewModal';
 
 export const PaymentsView: React.FC = () => {
-  const { payments, reservations, clients, addPayment, deletePayment, isAdmin, pushToast } = useApp();
+  const { agency, vehicles, payments, reservations, clients, addPayment, deletePayment, isAdmin, pushToast } = useApp();
 
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'tous' | PaymentMethod>('tous');
+  const [typeFilter, setTypeFilter] = useState<'tous' | PaymentType>('tous');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   const [showModal, setShowModal] = useState(false);
+
+  const [previewDoc, setPreviewDoc] = useState<{
+    title: string;
+    filename: string;
+    doc: jsPDF;
+    share?: {
+      subject: string;
+      body: string;
+      whatsappUrl: string;
+      gmailUrl: string;
+    } | null;
+  } | null>(null);
 
   const [form, setForm] = useState({
     reservationId: '',
@@ -65,6 +84,41 @@ export const PaymentsView: React.FC = () => {
     setShowModal(false);
   };
 
+  const openReceiptPreview = (p: Payment) => {
+    const r = reservations.find((x) => x.id === p.reservationId);
+    const c = clients.find((x) => x.id === (p.clientId || r?.clientId));
+    const v = r ? vehicles.find((x) => x.id === r.vehicleId) : undefined;
+    if (!r || !c) {
+      pushToast('Réservation ou client introuvable pour ce reçu.', 'warning');
+      return;
+    }
+    const { doc, filename } = buildPaymentReceiptPdfDoc({
+      agency,
+      payment: p,
+      reservation: r,
+      client: c,
+    });
+    const paidNet = computePaymentTotals(r.id, payments).paidNet;
+    const share = v
+      ? buildShareMessage({
+          agency,
+          reservation: r,
+          vehicle: v,
+          client: c,
+          allReservations: reservations,
+          paidNet,
+          kind: 'recu',
+        })
+      : undefined;
+
+    setPreviewDoc({
+      title: `Reçu ${p.reference || p.id.slice(-6).toUpperCase()}`,
+      filename,
+      doc,
+      share: share || null,
+    });
+  };
+
   const totals = useMemo(() => {
     const revenue =
       payments
@@ -85,18 +139,30 @@ export const PaymentsView: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    return payments
-      .filter((p) => {
-        if (methodFilter !== 'tous' && p.method !== methodFilter) return false;
-        if (!q) return true;
-        const r = reservations.find((x) => x.id === p.reservationId);
-        const c = clients.find((x) => x.id === (p.clientId || r?.clientId));
-        return `${r?.code || ''} ${c?.fullName || ''} ${p.reference || ''} ${PAYMENT_METHOD_LABELS[p.method]}`
-          .toLowerCase()
-          .includes(q);
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [payments, reservations, clients, search, methodFilter]);
+    const list = payments.filter((p) => {
+      if (methodFilter !== 'tous' && p.method !== methodFilter) return false;
+      if (typeFilter !== 'tous' && p.type !== typeFilter) return false;
+      if (!q) return true;
+      const r = reservations.find((x) => x.id === p.reservationId);
+      const c = clients.find((x) => x.id === (p.clientId || r?.clientId));
+      return `${r?.code || ''} ${c?.fullName || ''} ${p.reference || ''} ${PAYMENT_METHOD_LABELS[p.method]}`
+        .toLowerCase()
+        .includes(q);
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') return a.date.localeCompare(b.date);
+      if (sortBy === 'amount_desc') return b.amount - a.amount;
+      if (sortBy === 'amount_asc') return a.amount - b.amount;
+      return b.date.localeCompare(a.date);
+    });
+  }, [payments, reservations, clients, search, methodFilter, typeFilter, sortBy]);
+
+  const filteredNet = useMemo(() => {
+    return filtered.reduce((acc, p) => {
+      const isOut = p.type === 'remboursement' || p.type === 'remboursement_caution';
+      return acc + (isOut ? -p.amount : p.amount);
+    }, 0);
+  }, [filtered]);
 
   const handleExport = () => {
     exportToCsv(
@@ -124,7 +190,7 @@ export const PaymentsView: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Paiements & Cautions</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Espèces, MVola, Orange Money, Airtel Money, virement bancaire et suivi des cautions.
+            Espèces, MVola, Orange Money, Airtel Money, virement bancaire et reçus PDF imprimables.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -162,40 +228,68 @@ export const PaymentsView: React.FC = () => {
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5 sm:col-span-2">
-          <div className="text-xs text-slate-500 mb-2">Répartition par mode</div>
+          <div className="text-xs text-slate-500 mb-2">Répartition par mode (cliquer pour filtrer)</div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             {totals.byMethod.map((item) => (
-              <div key={item.method}>
+              <button
+                key={item.method}
+                type="button"
+                onClick={() => setMethodFilter(methodFilter === item.method ? 'tous' : item.method)}
+                className={`text-left rounded-lg p-1.5 transition-colors cursor-pointer ${
+                  methodFilter === item.method ? 'bg-[#E8F4F1] text-[#0D6E5E]' : 'hover:bg-slate-50'
+                }`}
+              >
                 <div className="text-slate-500 truncate">{item.label}</div>
                 <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
                   {Math.round(item.total / 1000)}k
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row md:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
+      {/* Aligned mobile filter & sort bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Référence MVola/OM, client, réservation..."
+            placeholder="Réf. MVola/OM, client..."
             className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm"
           />
         </div>
         <select
           value={methodFilter}
           onChange={(e) => setMethodFilter(e.target.value as 'tous' | PaymentMethod)}
-          className="min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm self-start"
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
         >
           <option value="tous">Tous les modes</option>
           {Object.entries(PAYMENT_METHOD_LABELS).map(([k, l]) => (
             <option key={k} value={k}>{l}</option>
           ))}
+        </select>
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value as 'tous' | PaymentType)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="tous">Tous les types</option>
+          {Object.entries(PAYMENT_TYPE_LABELS).map(([k, l]) => (
+            <option key={k} value={k}>{l}</option>
+          ))}
+        </select>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="date_desc">Tri : Plus récent</option>
+          <option value="date_asc">Tri : Plus ancien</option>
+          <option value="amount_desc">Tri : Montant décroissant</option>
+          <option value="amount_asc">Tri : Montant croissant</option>
         </select>
       </div>
 
@@ -215,7 +309,7 @@ export const PaymentsView: React.FC = () => {
                   <th className="py-3 px-4">Type</th>
                   <th className="py-3 px-4">Mode & Réf.</th>
                   <th className="py-3 px-4 text-right">Montant</th>
-                  {isAdmin && <th className="py-3 px-4 text-right"></th>}
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -247,22 +341,44 @@ export const PaymentsView: React.FC = () => {
                         {isOut ? '−' : ''}
                         {formatAr(p.amount)}
                       </td>
-                      {isAdmin && (
-                        <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => deletePayment(p.id)}
-                            className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                            aria-label="Supprimer"
+                            onClick={() => openReceiptPreview(p)}
+                            className="p-2 rounded-lg text-slate-500 hover:text-[#0D6E5E] hover:bg-slate-100 cursor-pointer"
+                            title="Aperçu & reçu PDF"
+                            aria-label="Aperçu reçu PDF"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Eye className="w-4 h-4" />
                           </button>
-                        </td>
-                      )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => deletePayment(p.id)}
+                              className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              aria-label="Supprimer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/80 font-semibold text-slate-900">
+                  <td colSpan={4} className="py-3 px-4 text-xs uppercase tracking-wide text-slate-600">
+                    Total général net ({filtered.length} mouvement{filtered.length > 1 ? 's' : ''})
+                  </td>
+                  <td className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${filteredNet < 0 ? 'text-red-700' : 'text-[#0D6E5E]'}`}>
+                    {formatAr(filteredNet)}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
@@ -363,6 +479,16 @@ export const PaymentsView: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <PdfPreviewModal
+        open={!!previewDoc}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc?.title || ''}
+        doc={previewDoc?.doc || null}
+        filename={previewDoc?.filename || 'recu.pdf'}
+        share={previewDoc?.share || null}
+        onCopied={() => pushToast('Texte d’envoi copié.', 'success')}
+      />
     </div>
   );
 };

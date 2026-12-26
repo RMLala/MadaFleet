@@ -4,15 +4,17 @@ import {
   CheckCircle2,
   Cloud,
   Database,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UploadCloud,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatDateFR } from '../lib/format';
-import type { UserRole } from '../types';
+import { APP_IDENTIFIERS, type UserRole } from '../types';
 import { PWAInstallButton } from './ui/PWAInstallButton';
 
 export const SettingsView: React.FC = () => {
@@ -43,10 +45,16 @@ export const SettingsView: React.FC = () => {
     resolveReservationConflict,
     updateStaffRole,
     signInWithGoogle,
+    licenseInfo,
+    activateTrial7Days,
+    activateLicenseKey,
+    deactivateLicense,
   } = useApp();
 
   const [tab, setTab] = useState<'sync' | 'agency' | 'team'>('sync');
   const [form, setForm] = useState(agency);
+  const [keyInput, setKeyInput] = useState('');
+  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     setForm(agency);
@@ -203,17 +211,86 @@ export const SettingsView: React.FC = () => {
 
             {/* V3 Licence & Cloud Sync Rules */}
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#0D6E5E]" />
-                <h2 className="text-base font-semibold text-slate-900">Règles V3 Licence & Cloud Sync (optionnel)</h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#0D6E5E]" />
+                  <h2 className="text-base font-semibold text-slate-900">Règles V3 Licence & Cloud Sync</h2>
+                </div>
+                <span className={`text-xs font-semibold ${licenseInfo.cloudUnlocked ? 'text-[#0D6E5E]' : 'text-amber-700'}`}>
+                  {licenseInfo.status === 'trial'
+                    ? 'Essai 7j'
+                    : licenseInfo.status === 'active'
+                    ? 'Active'
+                    : licenseInfo.status === 'expired'
+                    ? 'Expirée'
+                    : 'Non activée'}
+                </span>
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Activez ou désactivez la synchronisation multi-appareils Cloud Firestore et associez votre clé de licence agence V3. Les données restent intégralement exploitables en local même sans licence active.
-              </p>
 
-              <div className="space-y-3 text-xs">
-                <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 cursor-pointer">
-                  <span className="font-medium text-slate-800">Activer Cloud Sync V3 (Firestore temps réel)</span>
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+                <div className="font-semibold text-slate-900">{licenseInfo.label}</div>
+                {agency.v3LicenseExpiresAt && (
+                  <div>Échéance : <span className="font-mono">{formatDateFR(agency.v3LicenseExpiresAt)}</span></div>
+                )}
+                <p className="text-slate-500 leading-relaxed pt-0.5">
+                  Si une licence mensuelle expire, l’accès local en lecture et les exports PDF/CSV restent ouverts, tandis que la synchronisation Cloud Firebase et les nouvelles écritures sont suspendues.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => activateTrial7Days()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-[#0D6E5E] text-white text-xs font-medium cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Activer essai 7 jours</span>
+                </button>
+                {licenseInfo.cloudUnlocked && (
+                  <button
+                    type="button"
+                    onClick={() => deactivateLicense()}
+                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50 cursor-pointer"
+                  >
+                    Réinitialiser la licence
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-slate-700">Activer une clé RMLala (mensuelle ou annuelle)</span>
+                  <div className="flex gap-2">
+                    <input
+                      value={keyInput}
+                      onChange={(e) => setKeyInput(e.target.value)}
+                      className="flex-1 min-h-[40px] px-3 rounded-lg border border-slate-200 font-mono text-xs uppercase"
+                      placeholder="RML-MF3-M2026-8841"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await activateLicenseKey(keyInput);
+                        setKeyMsg(res);
+                        if (res.ok) setKeyInput('');
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-lg bg-slate-900 text-white text-xs font-medium cursor-pointer shrink-0"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Valider</span>
+                    </button>
+                  </div>
+                </label>
+                {keyMsg && (
+                  <p className={`text-xs rounded-lg px-3 py-2 border ${keyMsg.ok ? 'text-emerald-800 bg-emerald-50 border-emerald-200' : 'text-red-700 bg-red-50 border-red-200'}`}>
+                    {keyMsg.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
+                  <span className="font-medium text-slate-800">Activer Cloud Sync V3 (Firestore)</span>
                   <input
                     type="checkbox"
                     disabled={!isAdmin}
@@ -222,8 +299,8 @@ export const SettingsView: React.FC = () => {
                     className="w-4 h-4 accent-[#0D6E5E]"
                   />
                 </label>
-                <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 cursor-pointer">
-                  <span className="font-medium text-slate-800">Appliquer le contrôle de licence V3</span>
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
+                  <span className="font-medium text-slate-800">Appliquer le verrouillage licence V3</span>
                   <input
                     type="checkbox"
                     disabled={!isAdmin}
@@ -232,29 +309,16 @@ export const SettingsView: React.FC = () => {
                     className="w-4 h-4 accent-[#0D6E5E]"
                   />
                 </label>
-                {form.v3LicenseEnabled && (
-                  <label className="block space-y-1">
-                    <span className="font-medium text-slate-700">Clé de licence agence V3</span>
-                    <input
-                      disabled={!isAdmin}
-                      value={form.v3LicenseKey || ''}
-                      onChange={(e) => setForm({ ...form, v3LicenseKey: e.target.value })}
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-200 font-mono text-xs"
-                      placeholder="MF-V3-XXXX-XXXX"
-                    />
-                  </label>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => saveAgencySettings(form)}
+                    className="min-h-[38px] px-4 rounded-lg border border-slate-300 text-slate-800 text-xs font-medium hover:bg-slate-50 cursor-pointer"
+                  >
+                    Enregistrer options V3
+                  </button>
                 )}
               </div>
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => saveAgencySettings(form)}
-                  className="min-h-[40px] px-4 rounded-lg bg-slate-900 text-white text-xs font-medium cursor-pointer"
-                >
-                  Appliquer les règles V3
-                </button>
-              )}
 
               <div className="pt-2 border-t border-slate-100">
                 <PWAInstallButton compact />
@@ -457,6 +521,31 @@ export const SettingsView: React.FC = () => {
                 className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm font-mono disabled:bg-slate-50"
               />
             </label>
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 cursor-pointer">
+                <input
+                  disabled={!isAdmin}
+                  type="checkbox"
+                  checked={form.tvaEnabled}
+                  onChange={(e) => setForm({ ...form, tvaEnabled: e.target.checked })}
+                  className="w-4 h-4 accent-[#0D6E5E]"
+                />
+                <span>Appliquer la TVA sur les réservations & factures</span>
+              </label>
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Taux de TVA (%) — 20 % par défaut à Madagascar</span>
+                <input
+                  disabled={!isAdmin || !form.tvaEnabled}
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  value={form.tvaRate}
+                  onChange={(e) => setForm({ ...form, tvaRate: Number(e.target.value) })}
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm font-mono bg-white disabled:bg-slate-100"
+                />
+              </label>
+            </div>
           </div>
 
           <label className="block space-y-1.5 text-xs font-medium text-slate-700">
@@ -530,10 +619,16 @@ export const SettingsView: React.FC = () => {
             )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs text-slate-600 leading-relaxed">
-            <h3 className="text-sm font-semibold text-slate-900">Packaging Android (PWA / TWA Release)</h3>
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs text-slate-600 leading-relaxed">
+            <h3 className="text-sm font-semibold text-slate-900">Identifiants & Packaging Android Release (API 29 → 36)</h3>
+            <div className="grid gap-2 sm:grid-cols-2 font-mono text-[11px] bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div><span className="text-slate-400 font-sans">ID Android (APK) :</span> {APP_IDENTIFIERS.androidPackageId}</div>
+              <div><span className="text-slate-400 font-sans">Firebase Project :</span> {APP_IDENTIFIERS.firebaseProjectId}</div>
+              <div className="truncate"><span className="text-slate-400 font-sans">Web App ID :</span> {APP_IDENTIFIERS.firebaseWebAppId}</div>
+              <div className="truncate"><span className="text-slate-400 font-sans">Firestore DB :</span> {APP_IDENTIFIERS.firestoreDatabaseId}</div>
+            </div>
             <p>
-              MadaFleet est livrée comme <strong>Progressive Web App autonome</strong> (manifest, icônes PNG 192/512/maskable, Service Worker Workbox, cache persistant Firestore multi-onglets). Sur Android, vous pouvez l’installer directement depuis Chrome ou l’empaqueter en APK/AAB signé (<span className="font-mono">minSdk 29 / targetSdk 36</span>) via Trusted Web Activity (Bubblewrap) ou Capacitor sans modifier le code métier.
+              Le projet inclut <span className="font-mono">capacitor.config.ts</span>, le workflow GitHub Actions <span className="font-mono">.github/workflows/android-release.yml</span> (Java 21, minSdk 29, targetSdk 36, icônes mipmap et signature par secrets RMLala) ainsi que <span className="font-mono">ANDROID_RELEASE_GUIDE.md</span>.
             </p>
           </div>
         </div>

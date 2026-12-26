@@ -86,6 +86,8 @@ export interface Reservation {
   driverRate: number;
   depositExpected: number;
   subtotal?: number;
+  taxRate?: number;
+  taxAmount?: number;
   extensionDays?: number;
   extensionFee?: number;
   lateHours?: number;
@@ -106,6 +108,9 @@ export interface Reservation {
   contractSigned: boolean;
   clientSignature?: string;
   agentSignature?: string;
+  invoiceSigned?: boolean;
+  invoiceClientSignature?: string;
+  invoiceAgentSignature?: string;
   contractTermsSnapshot?: string;
   invoiceNumber?: string;
   provisionalInvoiceNumber?: string;
@@ -153,16 +158,7 @@ export interface Payment {
   createdAt: string;
 }
 
-export type MaintenanceCategory =
-  | 'vidange'
-  | 'pneus'
-  | 'freins'
-  | 'mecanique'
-  | 'carrosserie'
-  | 'visite_technique'
-  | 'assurance'
-  | 'autre';
-
+export type MaintenanceCategory = string;
 export type MaintenanceStatus = 'planifiee' | 'en_cours' | 'terminee';
 
 export interface MaintenanceRecord {
@@ -174,6 +170,7 @@ export interface MaintenanceRecord {
   startDate: string;
   endDate: string;
   cost: number;
+  paid?: boolean;
   mileageAtService?: number;
   blockVehicle: boolean;
   status: MaintenanceStatus;
@@ -202,10 +199,14 @@ export interface Expense {
   date: string;
   method: PaymentMethod;
   vehicleId?: string;
+  paid?: boolean;
   notes?: string;
   createdBy: string;
   createdAt: string;
 }
+
+export type LicensePlan = 'none' | 'trial_7d' | 'monthly' | 'annual';
+export type LicenseStatus = 'unlicensed' | 'trial' | 'active' | 'expired';
 
 export interface AgencySettings {
   name: string;
@@ -218,12 +219,18 @@ export interface AgencySettings {
   stat: string;
   rcs?: string;
   currency: 'MGA';
+  tvaEnabled: boolean;
+  tvaRate: number;
   lateFeePerHour: number;
   fuelMissingFee: number;
   invoicePrefix: string;
   contractTerms: string;
+  maintenanceCategories: string[];
   v3LicenseEnabled: boolean;
   v3LicenseKey?: string;
+  v3LicensePlan: LicensePlan;
+  v3TrialStartedAt?: string;
+  v3LicenseExpiresAt?: string;
   v3CloudSyncEnabled: boolean;
   updatedBy: string;
   updatedAt: string;
@@ -269,7 +276,8 @@ export type AppRoute =
   | 'maintenance'
   | 'finance'
   | 'planning'
-  | 'settings';
+  | 'settings'
+  | 'guide';
 
 export type WorkspaceMode = 'firebase' | 'local';
 
@@ -280,4 +288,23 @@ export const ASSET_IMAGES = {
   sedan: '/src/assets/images/veh_corolla_sedan_1798294857070.jpg',
   minibus: '/src/assets/images/veh_hiace_minibus_1798294859149.jpg',
   compact: '/src/assets/images/veh_compact_city_1798294858123.jpg',
+} as const;
+
+export const DEFAULT_MAINTENANCE_CATEGORIES = [
+  'Vidange & filtres',
+  'Pneus',
+  'Freins',
+  'Mécanique',
+  'Carrosserie',
+  'Visite technique',
+  'Assurance',
+  'Autre',
+];
+
+export const APP_IDENTIFIERS = {
+  androidPackageId: 'mg.rmlala.madafleet',
+  firebaseProjectId: 'savvy-depth-0k6n5',
+  firebaseWebAppId: '1:680266785829:web:c1469dce11b60742e30bcc',
+  firestoreDatabaseId: 'ai-studio-cff109af-b1c6-414f-ac5e-903a6a328bb9',
+  appletId: 'cff109af-b1c6-414f-ac5e-903a6a328bb9',
 } as const;

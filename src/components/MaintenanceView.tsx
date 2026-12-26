@@ -1,20 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Lock, Plus, Search, Trash2, Wrench } from 'lucide-react';
+import { CheckCircle2, Lock, Plus, Search, Tags, Trash2, Wrench, Pencil, Check, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { formatAr, formatDateFR, generateId, todayISO } from '../lib/format';
-import type { MaintenanceCategory, MaintenanceRecord, MaintenanceStatus } from '../types';
+import { DEFAULT_MAINTENANCE_CATEGORIES, type MaintenanceRecord, type MaintenanceStatus } from '../types';
 import { Modal } from './ui/Modal';
-
-const CATEGORY_LABELS: Record<MaintenanceCategory, string> = {
-  vidange: 'Vidange & filtres',
-  pneus: 'Pneus',
-  freins: 'Freins',
-  mecanique: 'Mécanique',
-  carrosserie: 'Carrosserie',
-  visite_technique: 'Visite technique',
-  assurance: 'Assurance',
-  autre: 'Autre',
-};
 
 const STATUS_LABELS: Record<MaintenanceStatus, string> = {
   planifiee: 'Planifiée',
@@ -23,20 +12,45 @@ const STATUS_LABELS: Record<MaintenanceStatus, string> = {
 };
 
 export const MaintenanceView: React.FC = () => {
-  const { maintenance, vehicles, saveMaintenance, deleteMaintenance, isAdmin, pushToast } = useApp();
+  const {
+    agency,
+    maintenance,
+    vehicles,
+    saveMaintenance,
+    deleteMaintenance,
+    updateMaintenanceCategories,
+    isAdmin,
+    pushToast,
+  } = useApp();
+
+  const categories =
+    agency.maintenanceCategories && agency.maintenanceCategories.length > 0
+      ? agency.maintenanceCategories
+      : DEFAULT_MAINTENANCE_CATEGORIES;
 
   const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState<string>('toutes');
+  const [statusFilter, setStatusFilter] = useState<'tous' | MaintenanceStatus>('tous');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'cost_desc' | 'cost_asc'>('date_desc');
+
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<MaintenanceRecord | null>(null);
+
+  // Category manager modal state
+  const [showCatModal, setShowCatModal] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [editingCatIdx, setEditingCatIdx] = useState<number | null>(null);
+  const [editingCatValue, setEditingCatValue] = useState('');
 
   const [form, setForm] = useState({
     vehicleId: '',
     title: '',
-    category: 'vidange' as MaintenanceCategory,
+    category: categories[0] || 'Autre',
     provider: '',
     startDate: todayISO(),
     endDate: todayISO(),
     cost: 0,
+    paid: true,
     mileageAtService: 0,
     blockVehicle: true,
     status: 'en_cours' as MaintenanceStatus,
@@ -49,11 +63,12 @@ export const MaintenanceView: React.FC = () => {
     setForm({
       vehicleId: first?.id || '',
       title: '',
-      category: 'vidange',
+      category: categories[0] || 'Autre',
       provider: '',
       startDate: todayISO(),
       endDate: todayISO(),
       cost: 0,
+      paid: true,
       mileageAtService: first?.mileage || 0,
       blockVehicle: true,
       status: 'en_cours',
@@ -72,6 +87,7 @@ export const MaintenanceView: React.FC = () => {
       startDate: m.startDate,
       endDate: m.endDate,
       cost: m.cost,
+      paid: m.paid !== false,
       mileageAtService: m.mileageAtService || 0,
       blockVehicle: m.blockVehicle,
       status: m.status,
@@ -96,18 +112,63 @@ export const MaintenanceView: React.FC = () => {
     setShowModal(false);
   };
 
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = newCatName.trim();
+    if (!val) return;
+    if (categories.some((c) => c.toLowerCase() === val.toLowerCase())) {
+      pushToast('Cette catégorie existe déjà.', 'warning');
+      return;
+    }
+    await updateMaintenanceCategories([...categories, val]);
+    setNewCatName('');
+  };
+
+  const handleRenameCategory = async (idx: number) => {
+    const val = editingCatValue.trim();
+    if (!val) return;
+    const oldName = categories[idx];
+    const next = categories.map((c, i) => (i === idx ? val : c));
+    await updateMaintenanceCategories(next);
+    // Keep existing records in sync with renamed category
+    for (const m of maintenance) {
+      if (m.category === oldName) {
+        await saveMaintenance({ ...m, category: val });
+      }
+    }
+    setEditingCatIdx(null);
+  };
+
+  const handleDeleteCategory = async (cat: string) => {
+    if (categories.length <= 1) {
+      pushToast('Conservez au moins une catégorie.', 'warning');
+      return;
+    }
+    await updateMaintenanceCategories(categories.filter((c) => c !== cat));
+  };
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    return maintenance
-      .filter((m) => {
-        if (!q) return true;
-        const v = vehicles.find((x) => x.id === m.vehicleId);
-        return `${m.title} ${m.provider || ''} ${v?.plate || ''} ${v?.model || ''}`.toLowerCase().includes(q);
-      })
-      .sort((a, b) => b.startDate.localeCompare(a.startDate));
-  }, [maintenance, vehicles, search]);
+    const list = maintenance.filter((m) => {
+      if (catFilter !== 'toutes' && m.category !== catFilter) return false;
+      if (statusFilter !== 'tous' && m.status !== statusFilter) return false;
+      if (!q) return true;
+      const v = vehicles.find((x) => x.id === m.vehicleId);
+      return `${m.title} ${m.category} ${m.provider || ''} ${v?.plate || ''} ${v?.model || ''}`.toLowerCase().includes(q);
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'date_asc') return a.startDate.localeCompare(b.startDate);
+      if (sortBy === 'cost_desc') return b.cost - a.cost;
+      if (sortBy === 'cost_asc') return a.cost - b.cost;
+      return b.startDate.localeCompare(a.startDate);
+    });
+  }, [maintenance, vehicles, search, catFilter, statusFilter, sortBy]);
 
-  const totalCost = useMemo(() => maintenance.reduce((a, m) => a + m.cost, 0), [maintenance]);
+  const totalCost = useMemo(() => filtered.reduce((a, m) => a + m.cost, 0), [filtered]);
+  const unpaidTotal = useMemo(
+    () => filtered.filter((m) => m.paid === false).reduce((a, m) => a + m.cost, 0),
+    [filtered]
+  );
   const activeBlocked = useMemo(
     () => maintenance.filter((m) => m.blockVehicle && m.status !== 'terminee').length,
     [maintenance]
@@ -119,47 +180,98 @@ export const MaintenanceView: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Maintenance & Réparations</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Coût cumulé : <span className="font-mono font-medium text-slate-800">{formatAr(totalCost)}</span> · {activeBlocked} véhicule(s) bloqué(s) automatiquement.
+            Coût affiché : <span className="font-mono font-medium text-slate-800">{formatAr(totalCost)}</span>
+            {unpaidTotal > 0 ? ` · Impayé : ${formatAr(unpaidTotal)}` : ''} · {activeBlocked} véhicule(s) bloqué(s).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#0D6E5E] text-white text-sm font-medium hover:bg-[#095246] whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nouvelle intervention</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCatModal(true)}
+            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+          >
+            <Tags className="w-4 h-4" />
+            <span>Gérer les catégories</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#0D6E5E] text-white text-sm font-medium hover:bg-[#095246] whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nouvelle intervention</span>
+          </button>
+        </div>
       </div>
 
-      <div className="relative max-w-md">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Rechercher intervention, garage, plaque..."
-          className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm"
-        />
+      {/* Aligned mobile filter & sort bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Intervention, garage, plaque..."
+            className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm"
+          />
+        </div>
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="toutes">Toutes catégories</option>
+          {categories.map((cat) => (
+            <option key={cat} value={cat}>{cat}</option>
+          ))}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'tous' | MaintenanceStatus)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="tous">Tous statuts</option>
+          <option value="planifiee">Planifiée</option>
+          <option value="en_cours">En cours</option>
+          <option value="terminee">Terminée</option>
+        </select>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="date_desc">Tri : Plus récent</option>
+          <option value="date_asc">Tri : Plus ancien</option>
+          <option value="cost_desc">Tri : Coût décroissant</option>
+          <option value="cost_asc">Tri : Coût croissant</option>
+        </select>
       </div>
 
       {filtered.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
           <Wrench className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-          <div className="text-base font-medium text-slate-900">Aucune intervention enregistrée</div>
+          <div className="text-base font-medium text-slate-900">Aucune intervention trouvée</div>
         </div>
       ) : (
         <div className="space-y-3">
           {filtered.map((m) => {
             const v = vehicles.find((x) => x.id === m.vehicleId);
             return (
-              <div key={m.id} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div
+                key={m.id}
+                className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+              >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                    <span>{CATEGORY_LABELS[m.category]}</span>
+                    <span className="font-medium text-slate-700">{m.category}</span>
                     <span aria-hidden="true">·</span>
                     <span className={m.status === 'terminee' ? 'text-[#0D6E5E] font-medium' : 'text-amber-700 font-semibold'}>
                       {STATUS_LABELS[m.status]}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className={m.paid === false ? 'text-red-700 font-medium' : 'text-slate-600'}>
+                      {m.paid === false ? 'Impayée (dette)' : 'Payée'}
                     </span>
                     {m.blockVehicle && m.status !== 'terminee' && (
                       <>
@@ -212,9 +324,23 @@ export const MaintenanceView: React.FC = () => {
               </div>
             );
           })}
+
+          {/* Total général summary row */}
+          <div className="bg-slate-50 border-2 border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Total général ({filtered.length} intervention{filtered.length > 1 ? 's' : ''})
+            </span>
+            <div className="flex flex-wrap items-center gap-4 text-sm font-mono tabular-nums">
+              {unpaidTotal > 0 && (
+                <span className="text-red-700 font-medium">Impayé : {formatAr(unpaidTotal)}</span>
+              )}
+              <span className="font-bold text-slate-900">{formatAr(totalCost)}</span>
+            </div>
+          </div>
         </div>
       )}
 
+      {/* Intervention modal */}
       <Modal open={showModal} onClose={() => setShowModal(false)} title={editing ? 'Modifier l’intervention' : 'Nouvelle maintenance'}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -237,12 +363,15 @@ export const MaintenanceView: React.FC = () => {
               <span>Catégorie</span>
               <select
                 value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value as MaintenanceCategory })}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
                 className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm bg-white"
               >
-                {Object.entries(CATEGORY_LABELS).map(([k, l]) => (
-                  <option key={k} value={k}>{l}</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
                 ))}
+                {!categories.includes(form.category) && (
+                  <option value={form.category}>{form.category}</option>
+                )}
               </select>
             </label>
             <label className="block space-y-1 text-xs font-medium text-slate-700 sm:col-span-2">
@@ -315,15 +444,28 @@ export const MaintenanceView: React.FC = () => {
               </select>
             </label>
           </div>
-          <label className="flex items-center gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-100 text-sm text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.blockVehicle}
-              onChange={(e) => setForm({ ...form, blockVehicle: e.target.checked })}
-              className="w-4 h-4 accent-[#0D6E5E]"
-            />
-            <span>Bloquer automatiquement le véhicule dans le planning et les réservations</span>
-          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="flex items-center gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-100 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.blockVehicle}
+                onChange={(e) => setForm({ ...form, blockVehicle: e.target.checked })}
+                className="w-4 h-4 accent-[#0D6E5E] shrink-0"
+              />
+              <span>Bloquer le véhicule dans le planning</span>
+            </label>
+            <label className="flex items-center gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-100 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.paid}
+                onChange={(e) => setForm({ ...form, paid: e.target.checked })}
+                className="w-4 h-4 accent-[#0D6E5E] shrink-0"
+              />
+              <span>Intervention payée (décaissement)</span>
+            </label>
+          </div>
+
           <label className="block space-y-1 text-xs font-medium text-slate-700">
             <span>Notes</span>
             <textarea
@@ -342,6 +484,94 @@ export const MaintenanceView: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Manage Categories Modal */}
+      <Modal
+        open={showCatModal}
+        onClose={() => {
+          setShowCatModal(false);
+          setEditingCatIdx(null);
+        }}
+        title="Catégories de maintenance"
+        subtitle="Ajoutez, renommez ou supprimez librement les catégories d’atelier."
+        size="md"
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleAddCategory} className="flex gap-2">
+            <input
+              type="text"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="Nouvelle catégorie (ex. Climatisation)"
+              className="flex-1 min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm"
+            />
+            <button
+              type="submit"
+              className="min-h-[42px] px-4 rounded-lg bg-[#0D6E5E] text-white text-sm font-medium cursor-pointer shrink-0"
+            >
+              Ajouter
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-72 overflow-y-auto">
+            {categories.map((cat, idx) => (
+              <div key={`${cat}_${idx}`} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                {editingCatIdx === idx ? (
+                  <div className="flex-1 flex items-center gap-2">
+                    <input
+                      autoFocus
+                      value={editingCatValue}
+                      onChange={(e) => setEditingCatValue(e.target.value)}
+                      className="flex-1 min-h-[36px] px-2.5 rounded-lg border border-[#0D6E5E] text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRenameCategory(idx)}
+                      className="p-2 rounded-lg bg-[#0D6E5E] text-white cursor-pointer"
+                      aria-label="Valider"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCatIdx(null)}
+                      className="p-2 rounded-lg border border-slate-200 text-slate-500 cursor-pointer"
+                      aria-label="Annuler"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-sm text-slate-800 font-medium truncate">{cat}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCatIdx(idx);
+                          setEditingCatValue(cat);
+                        }}
+                        className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                        aria-label="Renommer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(cat)}
+                        className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        aria-label="Supprimer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
       </Modal>
     </div>
   );

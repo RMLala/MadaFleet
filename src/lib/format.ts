@@ -1,4 +1,13 @@
-import type { Payment, PaymentMethod, PaymentType, Reservation } from '../types';
+import type {
+  AgencySettings,
+  Client,
+  LicenseStatus,
+  Payment,
+  PaymentMethod,
+  PaymentType,
+  Reservation,
+  Vehicle,
+} from '../types';
 
 export function formatAr(amount: number | undefined | null): string {
   const n = Math.round(Number(amount || 0));
@@ -102,13 +111,17 @@ export function computeReservationPricing(r: {
   fuelFee?: number;
   damageFee?: number;
   discount?: number;
+  taxRate?: number;
 }) {
   const days = daysBetweenInclusive(r.startDate, r.endDate);
   const dailyTotal = r.dailyRate + (r.withDriver ? r.driverRate : 0);
   const subtotal = days * dailyTotal;
   const extras = (r.lateFee || 0) + (r.fuelFee || 0) + (r.damageFee || 0);
-  const totalAmount = Math.max(0, subtotal + extras - (r.discount || 0));
-  return { days, dailyTotal, subtotal, extras, totalAmount };
+  const totalHT = Math.max(0, subtotal + extras - (r.discount || 0));
+  const rate = r.taxRate && r.taxRate > 0 ? r.taxRate : 0;
+  const taxAmount = Math.round((totalHT * rate) / 100);
+  const totalAmount = totalHT + taxAmount;
+  return { days, dailyTotal, subtotal, extras, totalHT, taxRate: rate, taxAmount, totalAmount };
 }
 
 export function computePaymentTotals(reservationId: string, payments: Payment[]) {
@@ -149,6 +162,148 @@ export function findOverlappingReservations(
       r.vehicleId === vehicleId &&
       datesOverlap(startDate, endDate, r.startDate, r.endDate)
   );
+}
+
+/**
+ * Règles V3 Licence :
+ * - Codes valides : commencent par RML-MF3- ou MF3-M- (mensuel) / MF3-A- (annuel)
+ *   ex: RML-MF3-M2026-8841 ou RML-MF3-A2026-9902
+ * - Essai 7 jours : valide 7 jours à partir de v3TrialStartedAt
+ * - Lorsque la licence expire : la lecture locale/export PDF/CSV restent ouverts,
+ *   tandis que Cloud Sync Firebase & nouvelles écritures sont restreints jusqu'au renouvellement.
+ */
+export function evaluateV3License(agency: AgencySettings): {
+  status: LicenseStatus;
+  daysLeft: number | null;
+  cloudUnlocked: boolean;
+  writesAllowed: boolean;
+  label: string;
+} {
+  if (!agency.v3LicenseEnabled) {
+    return {
+      status: 'active',
+      daysLeft: null,
+      cloudUnlocked: true,
+      writesAllowed: true,
+      label: 'Licence libre (contrôle V3 désactivé)',
+    };
+  }
+
+  const key = (agency.v3LicenseKey || '').trim().toUpperCase();
+  if (key && isValidV3LicenseKey(key)) {
+    const exp = agency.v3LicenseExpiresAt ? daysUntil(agency.v3LicenseExpiresAt) : null;
+    if (exp !== null && exp < 0) {
+      return {
+        status: 'expired',
+        daysLeft: exp,
+        cloudUnlocked: false,
+        writesAllowed: false,
+        label: `Licence expirée depuis ${Math.abs(exp)} j`,
+      };
+    }
+    return {
+      status: 'active',
+      daysLeft: exp,
+      cloudUnlocked: true,
+      writesAllowed: true,
+      label: exp !== null ? `Licence active (${exp} j restants)` : 'Licence active',
+    };
+  }
+
+  if (agency.v3LicensePlan === 'trial_7d' && agency.v3TrialStartedAt) {
+    const expiresAt = agency.v3LicenseExpiresAt || addDaysISO(agency.v3TrialStartedAt, 7);
+    const left = daysUntil(expiresAt) ?? 0;
+    if (left < 0) {
+      return {
+        status: 'expired',
+        daysLeft: left,
+        cloudUnlocked: false,
+        writesAllowed: false,
+        label: `Essai 7 jours expiré depuis ${Math.abs(left)} j`,
+      };
+    }
+    return {
+      status: 'trial',
+      daysLeft: left,
+      cloudUnlocked: true,
+      writesAllowed: true,
+      label: `Essai 7 jours actif (${left} j restant${left > 1 ? 's' : ''})`,
+    };
+  }
+
+  return {
+    status: 'unlicensed',
+    daysLeft: null,
+    cloudUnlocked: false,
+    writesAllowed: true, // local discovery allowed before activating V3 Cloud Sync
+    label: 'Aucune licence V3 active',
+  };
+}
+
+export function isValidV3LicenseKey(raw: string): boolean {
+  const k = raw.trim().toUpperCase();
+  return /^(RML-MF3-|MF3-)[A-Z0-9]{2,6}-[A-Z0-9]{4,8}$/.test(k);
+}
+
+export function inferLicenseDurationDays(raw: string): number {
+  const k = raw.trim().toUpperCase();
+  if (k.includes('-A')) return 365;
+  if (k.includes('-T')) return 7;
+  return 30;
+}
+
+export function buildShareMessage(params: {
+  agency: AgencySettings;
+  reservation: Reservation;
+  vehicle: Vehicle;
+  client: Client;
+  allReservations: Reservation[];
+  paidNet: number;
+  kind: 'facture' | 'contrat' | 'recu';
+}): { subject: string; body: string; whatsappUrl: string; gmailUrl: string } {
+  const { agency, reservation, vehicle, client, allReservations, paidNet, kind } = params;
+  const docRef =
+    kind === 'facture'
+      ? reservation.invoiceNumber || reservation.provisionalInvoiceNumber || reservation.code
+      : reservation.code;
+  const due = Math.max(0, reservation.totalAmount - paidNet);
+
+  const clientHistory = allReservations.filter((r) => r.clientId === client.id && !r.archived);
+  const previousCount = clientHistory.filter((r) => r.id !== reservation.id && r.status !== 'annulee').length;
+  const totalHistoryAmount = clientHistory
+    .filter((r) => r.status !== 'annulee')
+    .reduce((acc, r) => acc + r.totalAmount, 0);
+
+  const titleLabel =
+    kind === 'facture' ? 'Facture' : kind === 'contrat' ? 'Contrat de location' : 'Reçu de paiement';
+
+  const subject = `${titleLabel} ${docRef} — ${agency.name}`;
+  const lines = [
+    `Bonjour ${client.fullName},`,
+    ``,
+    `Veuillez trouver ci-dessous le récapitulatif de votre ${titleLabel.toLowerCase()} (${docRef}) auprès de ${agency.name} :`,
+    `- Véhicule : ${vehicle.brand} ${vehicle.model} (${vehicle.plate})`,
+    `- Période : du ${formatDateFR(reservation.startDate)} au ${formatDateFR(reservation.endDate)}`,
+    `- Formule : ${reservation.withDriver ? `Avec chauffeur (${reservation.driverName || 'assigné'})` : 'Sans chauffeur'}`,
+    `- Total TTC : ${formatAr(reservation.totalAmount)}${reservation.taxAmount ? ` (dont TVA ${reservation.taxRate ?? agency.tvaRate}% : ${formatAr(reservation.taxAmount)})` : ''}`,
+    `- Montant déjà payé : ${formatAr(paidNet)}`,
+    `- Reste à régler : ${formatAr(due)}`,
+    ``,
+    `Historique client (${client.fullName}) :`,
+    `- Locations précédentes : ${previousCount}`,
+    `- Total cumulé (incl. actuelle) : ${formatAr(totalHistoryAmount)}`,
+    ``,
+    `Règlement possible : Espèces, MVola, Orange Money, Airtel Money ou Virement.`,
+    `${agency.name} — NIF : ${agency.nif} | STAT : ${agency.stat}`,
+    `Tél : ${agency.phone || ''} | ${agency.email || ''}`,
+  ];
+  const body = lines.join('\n');
+
+  const phoneClean = (client.phone || '').replace(/[^\d]/g, '');
+  const whatsappUrl = `https://wa.me/${phoneClean}?text=${encodeURIComponent(body)}`;
+  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(client.email || '')}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  return { subject, body, whatsappUrl, gmailUrl };
 }
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -205,10 +360,9 @@ export async function compressImageToDataUrl(file: File, maxWidth = 720, quality
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        resolve(dataUrl);
+        resolve(canvas.toDataURL('image/jpeg', quality));
       };
-      img.onerror = () => reject(new Error('Impossible de charger l\'image'));
+      img.onerror = () => reject(new Error("Impossible de charger l'image"));
       img.src = String(reader.result);
     };
     reader.onerror = () => reject(new Error('Erreur de lecture du fichier'));

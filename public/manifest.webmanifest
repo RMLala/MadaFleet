@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "MadaFleet — Gestion de Location",
+  "short_name": "MadaFleet",
+  "description": "Gestion offline-first d'agence de location de voitures à Madagascar (Ariary, TVA, contrats signés, factures PDF et synchronisation cloud).",
+  "lang": "fr",
+  "theme_color": "#0D6E5E",
+  "background_color": "#F7F8FA",
+  "display": "standalone",
+  "orientation": "any",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

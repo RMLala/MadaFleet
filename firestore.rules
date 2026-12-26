@@ -82,7 +82,7 @@ service cloud.firestore {
 
     function isValidAgencySettings(data) {
       return data.keys().hasAll(['name', 'nif', 'stat', 'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms', 'v3LicenseEnabled', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'tagline', 'address', 'city', 'phone', 'email', 'nif', 'stat', 'rcs', 'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms', 'v3LicenseEnabled', 'v3LicenseKey', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'tagline', 'address', 'city', 'phone', 'email', 'nif', 'stat', 'rcs', 'currency', 'tvaEnabled', 'tvaRate', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms', 'maintenanceCategories', 'v3LicenseEnabled', 'v3LicenseKey', 'v3LicensePlan', 'v3TrialStartedAt', 'v3LicenseExpiresAt', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && isOptionalStr(data, 'tagline', 180)
         && isOptionalStr(data, 'address', 240)
@@ -93,12 +93,18 @@ service cloud.firestore {
         && data.stat is string && data.stat.size() <= 60
         && isOptionalStr(data, 'rcs', 80)
         && data.currency == 'MGA'
+        && (!( 'tvaEnabled' in data) || data.tvaEnabled is bool)
+        && isOptionalNum(data, 'tvaRate', 0)
         && data.lateFeePerHour is number && data.lateFeePerHour >= 0
         && data.fuelMissingFee is number && data.fuelMissingFee >= 0
         && data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16
         && data.contractTerms is string && data.contractTerms.size() <= 8000
+        && (!( 'maintenanceCategories' in data) || (data.maintenanceCategories is list && data.maintenanceCategories.size() <= 40))
         && data.v3LicenseEnabled is bool
         && isOptionalStr(data, 'v3LicenseKey', 120)
+        && isOptionalStr(data, 'v3LicensePlan', 32)
+        && isOptionalStr(data, 'v3TrialStartedAt', 40)
+        && isOptionalStr(data, 'v3LicenseExpiresAt', 40)
         && data.v3CloudSyncEnabled is bool
         && data.updatedBy is string && data.updatedBy.size() <= 128
         && data.updatedAt is timestamp;
@@ -168,7 +174,7 @@ service cloud.firestore {
 
     function isValidReservation(data) {
       return data.keys().hasAll(['id', 'code', 'vehicleId', 'clientId', 'startDate', 'endDate', 'withDriver', 'dailyRate', 'driverRate', 'depositExpected', 'totalAmount', 'status', 'contractSigned', 'invoiceStatus', 'conflictStatus', 'deviceId', 'clientMutationId', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'code', 'vehicleId', 'clientId', 'startDate', 'endDate', 'withDriver', 'driverName', 'dailyRate', 'driverRate', 'depositExpected', 'subtotal', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee', 'discount', 'totalAmount', 'status', 'checkoutKm', 'checkoutFuel', 'checkoutNotes', 'checkoutDate', 'checkinKm', 'checkinFuel', 'checkinNotes', 'checkinDate', 'contractSigned', 'clientSignature', 'agentSignature', 'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'conflictStatus', 'conflictNote', 'deviceId', 'clientMutationId', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'vehicleId', 'clientId', 'startDate', 'endDate', 'withDriver', 'driverName', 'dailyRate', 'driverRate', 'depositExpected', 'subtotal', 'taxRate', 'taxAmount', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee', 'discount', 'totalAmount', 'status', 'checkoutKm', 'checkoutFuel', 'checkoutNotes', 'checkoutDate', 'checkinKm', 'checkinFuel', 'checkinNotes', 'checkinDate', 'contractSigned', 'clientSignature', 'agentSignature', 'invoiceSigned', 'invoiceClientSignature', 'invoiceAgentSignature', 'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'conflictStatus', 'conflictNote', 'deviceId', 'clientMutationId', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
         && isValidId(data.vehicleId)
@@ -181,6 +187,8 @@ service cloud.firestore {
         && data.driverRate is number && data.driverRate >= 0
         && data.depositExpected is number && data.depositExpected >= 0
         && isOptionalNum(data, 'subtotal', 0)
+        && isOptionalNum(data, 'taxRate', 0)
+        && isOptionalNum(data, 'taxAmount', 0)
         && isOptionalNum(data, 'extensionDays', 0)
         && isOptionalNum(data, 'extensionFee', 0)
         && isOptionalNum(data, 'lateHours', 0)
@@ -201,6 +209,9 @@ service cloud.firestore {
         && data.contractSigned is bool
         && isOptionalStr(data, 'clientSignature', 60000)
         && isOptionalStr(data, 'agentSignature', 60000)
+        && (!( 'invoiceSigned' in data) || data.invoiceSigned is bool)
+        && isOptionalStr(data, 'invoiceClientSignature', 60000)
+        && isOptionalStr(data, 'invoiceAgentSignature', 60000)
         && isOptionalStr(data, 'contractTermsSnapshot', 8000)
         && isOptionalStr(data, 'invoiceNumber', 60)
         && isOptionalStr(data, 'provisionalInvoiceNumber', 60)
@@ -237,15 +248,16 @@ service cloud.firestore {
 
     function isValidMaintenance(data) {
       return data.keys().hasAll(['id', 'vehicleId', 'title', 'category', 'startDate', 'endDate', 'cost', 'blockVehicle', 'status', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'vehicleId', 'title', 'category', 'provider', 'startDate', 'endDate', 'cost', 'mileageAtService', 'blockVehicle', 'status', 'notes', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'vehicleId', 'title', 'category', 'provider', 'startDate', 'endDate', 'cost', 'paid', 'mileageAtService', 'blockVehicle', 'status', 'notes', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.vehicleId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && data.category in ['vidange', 'pneus', 'freins', 'mecanique', 'carrosserie', 'visite_technique', 'assurance', 'autre']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
         && isOptionalStr(data, 'provider', 120)
         && data.startDate is string && data.startDate.size() <= 20
         && data.endDate is string && data.endDate.size() <= 20
         && data.cost is number && data.cost >= 0
+        && (!( 'paid' in data) || data.paid is bool)
         && isOptionalNum(data, 'mileageAtService', 0)
         && data.blockVehicle is bool
         && data.status in ['planifiee', 'en_cours', 'terminee']
@@ -258,7 +270,7 @@ service cloud.firestore {
 
     function isValidExpense(data) {
       return data.keys().hasAll(['id', 'label', 'category', 'amount', 'date', 'method', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['id', 'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'notes', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'paid', 'notes', 'createdBy', 'createdAt'])
         && isValidId(data.id)
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
         && data.category in ['carburant', 'entretien', 'assurance', 'salaire_chauffeur', 'loyer', 'marketing', 'taxe', 'autre']
@@ -266,6 +278,7 @@ service cloud.firestore {
         && data.date is string && data.date.size() <= 20
         && data.method in ['especes', 'mvola', 'orange_money', 'airtel_money', 'virement']
         && isOptionalStr(data, 'vehicleId', 128)
+        && (!( 'paid' in data) || data.paid is bool)
         && isOptionalStr(data, 'notes', 600)
         && data.createdBy is string && data.createdBy.size() <= 128
         && data.createdAt is timestamp;
@@ -339,8 +352,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'tagline', 'address', 'city', 'phone', 'email', 'nif', 'stat', 'rcs',
-          'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms',
-          'v3LicenseEnabled', 'v3LicenseKey', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'
+          'currency', 'tvaEnabled', 'tvaRate', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix',
+          'contractTerms', 'maintenanceCategories', 'v3LicenseEnabled', 'v3LicenseKey',
+          'v3LicensePlan', 'v3TrialStartedAt', 'v3LicenseExpiresAt', 'v3CloudSyncEnabled',
+          'updatedBy', 'updatedAt'
         ]);
       allow delete: if false;
     }
@@ -458,15 +473,17 @@ service cloud.firestore {
           isAdmin() ||
           (existing().status in ['confirmee', 'en_cours'] && incoming().diff(existing()).affectedKeys().hasOnly([
             'vehicleId', 'startDate', 'endDate', 'withDriver', 'driverName', 'dailyRate', 'driverRate',
-            'subtotal', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee',
+            'subtotal', 'taxRate', 'taxAmount', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee',
             'discount', 'totalAmount', 'status', 'checkoutKm', 'checkoutFuel', 'checkoutNotes', 'checkoutDate',
             'checkinKm', 'checkinFuel', 'checkinNotes', 'checkinDate', 'contractSigned', 'clientSignature',
-            'agentSignature', 'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber',
+            'agentSignature', 'invoiceSigned', 'invoiceClientSignature', 'invoiceAgentSignature',
+            'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber',
             'invoiceStatus', 'invoiceIssuedAt', 'conflictStatus', 'conflictNote', 'archived',
             'updatedBy', 'version', 'updatedAt'
           ])) ||
           (existing().status in ['terminee', 'annulee'] && incoming().diff(existing()).affectedKeys().hasOnly([
-            'invoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'archived', 'conflictStatus', 'conflictNote',
+            'invoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'invoiceSigned', 'invoiceClientSignature',
+            'invoiceAgentSignature', 'archived', 'conflictStatus', 'conflictNote',
             'updatedBy', 'version', 'updatedAt'
           ]))
         );
@@ -518,7 +535,7 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'category', 'provider', 'startDate', 'endDate', 'cost',
+          'title', 'category', 'provider', 'startDate', 'endDate', 'cost', 'paid',
           'mileageAtService', 'blockVehicle', 'status', 'notes', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(maintenanceId);
@@ -543,7 +560,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'notes'
+          'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'paid', 'notes'
         ]);
       allow delete: if isAdmin() && isValidId(expenseId);
     }

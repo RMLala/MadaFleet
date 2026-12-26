@@ -21,6 +21,8 @@ export const VehiclesView: React.FC = () => {
 
   const [queryText, setQueryText] = useState('');
   const [statusFilter, setStatusFilter] = useState<'tous' | VehicleStatus | 'archives'>('tous');
+  const [categoryFilter, setCategoryFilter] = useState<'toutes' | VehicleCategory>('toutes');
+  const [sortBy, setSortBy] = useState<'brand' | 'rate_asc' | 'rate_desc' | 'mileage' | 'insurance' | 'inspection'>('brand');
   const [editing, setEditing] = useState<Vehicle | null>(null);
   const [showModal, setShowModal] = useState(false);
 
@@ -133,17 +135,26 @@ export const VehiclesView: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = queryText.toLowerCase().trim();
-    return vehicles.filter((v) => {
+    const list = vehicles.filter((v) => {
       if (statusFilter === 'archives') {
         if (!v.archived) return false;
       } else {
         if (v.archived) return false;
         if (statusFilter !== 'tous' && v.status !== statusFilter) return false;
       }
+      if (categoryFilter !== 'toutes' && v.category !== categoryFilter) return false;
       if (!q) return true;
       return `${v.brand} ${v.model} ${v.plate} ${v.category}`.toLowerCase().includes(q);
     });
-  }, [vehicles, queryText, statusFilter]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'rate_asc') return a.dailyRate - b.dailyRate;
+      if (sortBy === 'rate_desc') return b.dailyRate - a.dailyRate;
+      if (sortBy === 'mileage') return b.mileage - a.mileage;
+      if (sortBy === 'insurance') return (a.insuranceExpiry || '9999').localeCompare(b.insuranceExpiry || '9999');
+      if (sortBy === 'inspection') return (a.inspectionExpiry || '9999').localeCompare(b.inspectionExpiry || '9999');
+      return `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`, 'fr');
+    });
+  }, [vehicles, queryText, statusFilter, categoryFilter, sortBy]);
 
   return (
     <div className="space-y-6">
@@ -164,17 +175,43 @@ export const VehiclesView: React.FC = () => {
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row md:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Rechercher marque, modèle, plaque..."
-            className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0D6E5E]/25 focus:border-[#0D6E5E]"
-          />
+      {/* Filters & Sort (aligned on mobile) */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="relative sm:col-span-2">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder="Rechercher marque, modèle, plaque..."
+              className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0D6E5E]/25 focus:border-[#0D6E5E]"
+            />
+          </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as 'toutes' | VehicleCategory)}
+            className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+            aria-label="Filtrer par catégorie"
+          >
+            <option value="toutes">Toutes catégories</option>
+            {CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+            aria-label="Trier les véhicules"
+          >
+            <option value="brand">Tri : Marque (A→Z)</option>
+            <option value="rate_asc">Tri : Tarif croissant</option>
+            <option value="rate_desc">Tri : Tarif décroissant</option>
+            <option value="mileage">Tri : Kilométrage</option>
+            <option value="insurance">Tri : Échéance assurance</option>
+            <option value="inspection">Tri : Échéance visite</option>
+          </select>
         </div>
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
           {([

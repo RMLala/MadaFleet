@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Wrench,
   FileWarning,
+  ChevronRight,
 } from 'lucide-react';
 import {
   Bar,
@@ -45,6 +46,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     provisionalInvoices,
     pendingMutations,
     isOnline,
+    agency,
   } = useApp();
 
   const today = todayISO();
@@ -53,16 +55,30 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
 
   const metrics = useMemo(() => {
     const thisMonth = today.slice(0, 7);
-    const revenueMonth = payments
-      .filter((p) => p.date.startsWith(thisMonth) && (p.type === 'acompte' || p.type === 'solde' || p.type === 'frais'))
-      .reduce((acc, p) => acc + p.amount, 0) -
+
+    // Chiffre d'affaires facturé / réservé sur la période (hors annulées)
+    const caRes = activeReservations.filter(
+      (r) => r.status !== 'annulee' && r.startDate.startsWith(thisMonth)
+    );
+    const caTTC = caRes.reduce((acc, r) => acc + r.totalAmount, 0);
+    const caHT = caRes.reduce((acc, r) => acc + Math.max(0, r.totalAmount - (r.taxAmount || 0)), 0);
+
+    // Encaissements réels du mois (hors cautions)
+    const encaissements =
+      payments
+        .filter((p) => p.date.startsWith(thisMonth) && (p.type === 'acompte' || p.type === 'solde' || p.type === 'frais'))
+        .reduce((acc, p) => acc + p.amount, 0) -
       payments
         .filter((p) => p.date.startsWith(thisMonth) && p.type === 'remboursement')
         .reduce((acc, p) => acc + p.amount, 0);
 
-    const expensesMonth =
+    const chargesExploitation =
       expenses.filter((e) => e.date.startsWith(thisMonth)).reduce((acc, e) => acc + e.amount, 0) +
       maintenance.filter((m) => m.startDate.startsWith(thisMonth)).reduce((acc, m) => acc + m.cost, 0);
+
+    const decaissements =
+      expenses.filter((e) => e.date.startsWith(thisMonth) && e.paid !== false).reduce((acc, e) => acc + e.amount, 0) +
+      maintenance.filter((m) => m.startDate.startsWith(thisMonth) && m.paid !== false).reduce((acc, m) => acc + m.cost, 0);
 
     const availableCount = activeVehicles.filter((v) => v.status === 'disponible').length;
     const rentedCount = activeVehicles.filter((v) => v.status === 'loue').length;
@@ -70,45 +86,44 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     const occupancyRate = activeVehicles.length > 0 ? Math.round((rentedCount / activeVehicles.length) * 100) : 0;
 
     return {
-      revenueMonth,
-      expensesMonth,
-      netMonth: revenueMonth - expensesMonth,
+      caTTC,
+      caHT,
+      encaissements,
+      chargesExploitation,
+      resultatExploitation: caHT - chargesExploitation,
+      cashFlowNet: encaissements - decaissements,
       availableCount,
       rentedCount,
       maintenanceCount,
       occupancyRate,
     };
-  }, [activeVehicles, payments, expenses, maintenance, today]);
+  }, [activeVehicles, activeReservations, payments, expenses, maintenance, today]);
 
-  // 6-month revenue vs cost chart data
+  // 6-month CA HT vs Charges chart data
   const chartData = useMemo(() => {
-    const months: Array<{ key: string; label: string; revenus: number; charges: number }> = [];
+    const months: Array<{ key: string; label: string; ca: number; charges: number }> = [];
     const now = new Date();
     const formatter = new Intl.DateTimeFormat('fr-FR', { month: 'short' });
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const rev =
-        payments
-          .filter((p) => p.date.startsWith(key) && (p.type === 'acompte' || p.type === 'solde' || p.type === 'frais'))
-          .reduce((a, p) => a + p.amount, 0) -
-        payments
-          .filter((p) => p.date.startsWith(key) && p.type === 'remboursement')
-          .reduce((a, p) => a + p.amount, 0);
+      const ca = activeReservations
+        .filter((r) => r.status !== 'annulee' && r.startDate.startsWith(key))
+        .reduce((a, r) => a + Math.max(0, r.totalAmount - (r.taxAmount || 0)), 0);
       const chg =
         expenses.filter((e) => e.date.startsWith(key)).reduce((a, e) => a + e.amount, 0) +
         maintenance.filter((m) => m.startDate.startsWith(key)).reduce((a, m) => a + m.cost, 0);
       months.push({
         key,
         label: formatter.format(d).replace('.', ''),
-        revenus: Math.round(rev / 1000),
+        ca: Math.round(ca / 1000),
         charges: Math.round(chg / 1000),
       });
     }
     return months;
-  }, [payments, expenses, maintenance]);
+  }, [activeReservations, expenses, maintenance]);
 
-  // Urgent alerts (insurance, inspection, overdue returns, maintenance, conflicts, provisional invoices)
+  // Urgent alerts
   const alerts = useMemo(() => {
     const list: Array<{ id: string; level: 'high' | 'medium'; title: string; detail: string; route: AppRoute }> = [];
 
@@ -195,8 +210,9 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tableau de bord</h1>
           <p className="text-sm text-slate-500 mt-1">
             Vue d’exploitation du {formatDateFR(today)} · {activeVehicles.length} véhicules suivis
-            {!isOnline ? ' · Mode hors ligne actif' : ''}
-            {pendingMutations.length > 0 ? ` · ${pendingMutations.length} en attente de synchro` : ''}
+            {agency.tvaEnabled ? ` · TVA ${agency.tvaRate}%` : ' · Régime HT'}
+            {!isOnline ? ' · Mode hors ligne' : ''}
+            {pendingMutations.length > 0 ? ` · ${pendingMutations.length} en attente synchro` : ''}
           </p>
         </div>
         <button
@@ -209,50 +225,81 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
         </button>
       </div>
 
-      {/* KPI Strip */}
+      {/* Clickable KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">Revenus encaissés (mois)</div>
+        <button
+          type="button"
+          onClick={() => onNavigate('finance')}
+          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Chiffre d’affaires (mois HT)</span>
+            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
+          </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {formatAr(metrics.revenueMonth)}
+            {formatAr(metrics.caHT)}
           </div>
           <div className="mt-1.5 text-xs text-slate-500">
-            Résultat net :{' '}
-            <span className={metrics.netMonth >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
-              {formatAr(metrics.netMonth)}
+            TTC : {formatAr(metrics.caTTC)} · Rés.{' '}
+            <span className={metrics.resultatExploitation >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
+              {formatAr(metrics.resultatExploitation)}
             </span>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">Taux d’occupation</div>
+        <button
+          type="button"
+          onClick={() => onNavigate('payments')}
+          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Encaissements (mois)</span>
+            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
+            {formatAr(metrics.encaissements)}
+          </div>
+          <div className="mt-1.5 text-xs text-slate-500">
+            Cash-flow net :{' '}
+            <span className={metrics.cashFlowNet >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
+              {formatAr(metrics.cashFlowNet)}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('planning')}
+          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Taux d’occupation</span>
+            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
+          </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
             {metrics.occupancyRate} %
           </div>
           <div className="mt-1.5 text-xs text-slate-500">
             {metrics.rentedCount} loué(s) · {metrics.availableCount} disponible(s)
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">Flotte en maintenance</div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {metrics.maintenanceCount}
+        <button
+          type="button"
+          onClick={() => onNavigate(alerts.length > 0 ? alerts[0].route : 'maintenance')}
+          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Atelier & Alertes</span>
+            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
           </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            {activeVehicles.length} véhicules actifs au total
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs font-medium text-slate-500">Alertes & synchronisation</div>
           <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
             {alerts.length}
           </div>
           <div className="mt-1.5 text-xs text-slate-500">
-            {conflicts.length} conflit(s) · {provisionalInvoices.length} fact. provisoire(s)
+            {metrics.maintenanceCount} en atelier · {conflicts.length} conflit(s)
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Main split */}
@@ -261,7 +308,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Revenus vs Charges (6 mois)</h2>
+              <h2 className="text-base font-semibold text-slate-900">CA HT vs Charges (6 mois)</h2>
               <p className="text-xs text-slate-500 mt-0.5">En milliers d’Ariary (k Ar)</p>
             </div>
             <button
@@ -269,7 +316,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
               onClick={() => onNavigate('finance')}
               className="inline-flex items-center gap-1 text-xs font-medium text-[#0D6E5E] hover:underline whitespace-nowrap cursor-pointer"
             >
-              <span>Voir résultats</span>
+              <span>Voir détails</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -282,7 +329,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
                 <Tooltip
                   formatter={(value: unknown, name: unknown) => [
                     `${Number(value || 0).toLocaleString('fr-FR')} 000 Ar`,
-                    name === 'revenus' ? 'Revenus encaissés' : 'Charges & maintenance',
+                    name === 'ca' ? 'Chiffre d’affaires HT' : 'Charges & maintenance',
                   ]}
                   contentStyle={{
                     borderRadius: '10px',
@@ -290,7 +337,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="revenus" fill="#0D6E5E" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="ca" fill="#0D6E5E" radius={[4, 4, 0, 0]} maxBarSize={32} />
                 <Bar dataKey="charges" fill="#CBD5E1" radius={[4, 4, 0, 0]} maxBarSize={32} />
               </BarChart>
             </ResponsiveContainer>
@@ -368,7 +415,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
                   <th className="py-2.5 pr-4">Client</th>
                   <th className="py-2.5 pr-4">Période</th>
                   <th className="py-2.5 pr-4">Statut</th>
-                  <th className="py-2.5 text-right">Montant</th>
+                  <th className="py-2.5 text-right">Total TTC</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -403,6 +450,16 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/70 font-semibold text-slate-900">
+                  <td colSpan={5} className="py-2.5 pr-4 pl-2 text-xs uppercase tracking-wide text-slate-600">
+                    Total général ({upcomingMovements.length} affichée{upcomingMovements.length > 1 ? 's' : ''})
+                  </td>
+                  <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                    {formatAr(upcomingMovements.reduce((a, r) => a + r.totalAmount, 0))}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}

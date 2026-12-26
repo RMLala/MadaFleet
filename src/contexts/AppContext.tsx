@@ -25,27 +25,33 @@ import {
   testConnection,
 } from '../lib/firebase';
 import {
+  addDaysISO,
   datesOverlap,
+  evaluateV3License,
   generateId,
   getDeviceId,
   getOfficialInvoiceNumber,
   getProvisionalInvoiceNumber,
+  inferLicenseDurationDays,
+  isValidV3LicenseKey,
   todayISO,
 } from '../lib/format';
-import { createDefaultAgencySettings, createInitialSeedData } from '../lib/seedData';
-import type {
-  AgencySettings,
-  AuditLog,
-  Client,
-  Expense,
-  MaintenanceRecord,
-  Payment,
-  PendingMutation,
-  Reservation,
-  UserProfile,
-  UserRole,
-  Vehicle,
-  WorkspaceMode,
+import { createInitialSeedData } from '../lib/seedData';
+import {
+  DEFAULT_MAINTENANCE_CATEGORIES,
+  type AgencySettings,
+  type AuditLog,
+  type Client,
+  type Expense,
+  type LicenseStatus,
+  type MaintenanceRecord,
+  type Payment,
+  type PendingMutation,
+  type Reservation,
+  type UserProfile,
+  type UserRole,
+  type Vehicle,
+  type WorkspaceMode,
 } from '../types';
 
 const STORAGE_KEY = 'madafleet_offline_store_v1';
@@ -130,6 +136,18 @@ interface AppContextValue {
   upgradeProvisionalInvoices: () => Promise<number>;
   resolveReservationConflict: (keepId: string, cancelId: string, note?: string) => Promise<void>;
   markConflictResolved: (id: string, note: string) => Promise<void>;
+
+  licenseInfo: {
+    status: LicenseStatus;
+    daysLeft: number | null;
+    cloudUnlocked: boolean;
+    writesAllowed: boolean;
+    label: string;
+  };
+  activateTrial7Days: () => Promise<void>;
+  activateLicenseKey: (key: string) => Promise<{ ok: boolean; message: string }>;
+  deactivateLicense: () => Promise<void>;
+  updateMaintenanceCategories: (categories: string[]) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -158,14 +176,26 @@ function loadLocalSnapshot(): LocalSnapshot {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalSnapshot>;
       if (parsed && parsed.agency && Array.isArray(parsed.vehicles)) {
+        const mergedAgency: AgencySettings = {
+          ...parsed.agency,
+          tvaEnabled: parsed.agency.tvaEnabled ?? true,
+          tvaRate: typeof parsed.agency.tvaRate === 'number' ? parsed.agency.tvaRate : 20,
+          maintenanceCategories:
+            Array.isArray(parsed.agency.maintenanceCategories) && parsed.agency.maintenanceCategories.length > 0
+              ? parsed.agency.maintenanceCategories
+              : DEFAULT_MAINTENANCE_CATEGORIES,
+          v3LicenseEnabled: parsed.agency.v3LicenseEnabled ?? true,
+          v3LicensePlan: parsed.agency.v3LicensePlan || 'none',
+          v3CloudSyncEnabled: parsed.agency.v3CloudSyncEnabled ?? true,
+        };
         return {
-          agency: parsed.agency,
+          agency: mergedAgency,
           vehicles: parsed.vehicles || [],
           clients: parsed.clients || [],
           reservations: parsed.reservations || [],
           payments: parsed.payments || [],
-          maintenance: parsed.maintenance || [],
-          expenses: parsed.expenses || [],
+          maintenance: (parsed.maintenance || []).map((m) => ({ ...m, paid: m.paid ?? true })),
+          expenses: (parsed.expenses || []).map((e) => ({ ...e, paid: e.paid ?? true })),
           auditLogs: parsed.auditLogs || [],
           pendingMutations: parsed.pendingMutations || [],
           lastSyncedAt: parsed.lastSyncedAt || null,
@@ -397,9 +427,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [workspaceMode, user, profile]);
 
+  const licenseInfo = useMemo(() => evaluateV3License(agency), [agency]);
+
   const cloudActive =
     workspaceMode === 'firebase' &&
-    Boolean(authReady && user && profile?.active && agency.v3CloudSyncEnabled);
+    Boolean(authReady && user && profile?.active && agency.v3CloudSyncEnabled && licenseInfo.cloudUnlocked);
 
   const actorUid = user?.uid || 'local';
 
@@ -424,6 +456,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const d = snap.data();
             setAgency({
               ...(d as AgencySettings),
+              tvaEnabled: d.tvaEnabled ?? true,
+              tvaRate: typeof d.tvaRate === 'number' ? d.tvaRate : 20,
+              maintenanceCategories:
+                Array.isArray(d.maintenanceCategories) && d.maintenanceCategories.length > 0
+                  ? (d.maintenanceCategories as string[])
+                  : DEFAULT_MAINTENANCE_CATEGORIES,
+              v3LicenseEnabled: d.v3LicenseEnabled ?? true,
+              v3LicensePlan: (d.v3LicensePlan as AgencySettings['v3LicensePlan']) || 'none',
               updatedAt: tsToIso(d.updatedAt),
             });
           }
@@ -1248,6 +1288,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [reservations, saveReservation, pushToast]
   );
 
+  const activateTrial7Days = useCallback(async () => {
+    const start = todayISO();
+    const expires = addDaysISO(start, 7);
+    const updated: AgencySettings = {
+      ...agency,
+      v3LicenseEnabled: true,
+      v3LicensePlan: 'trial_7d',
+      v3LicenseKey: '',
+      v3TrialStartedAt: start,
+      v3LicenseExpiresAt: expires,
+      v3CloudSyncEnabled: true,
+    };
+    await saveAgencySettings(updated);
+    await appendLog('LICENCE_ESSAI', 'agency', 'main', `Essai 7 jours activé jusqu'au ${expires}.`);
+    pushToast(`Essai gratuit 7 jours activé jusqu'au ${expires}. La synchro Google est débloquée.`, 'success');
+  }, [agency, saveAgencySettings, appendLog, pushToast]);
+
+  const activateLicenseKey = useCallback(
+    async (rawKey: string): Promise<{ ok: boolean; message: string }> => {
+      const key = rawKey.trim().toUpperCase();
+      if (!isValidV3LicenseKey(key)) {
+        return {
+          ok: false,
+          message: 'Format invalide. Exemple attendu : RML-MF3-M2026-8841 (mensuel) ou RML-MF3-A2026-9902 (annuel).',
+        };
+      }
+      const durationDays = inferLicenseDurationDays(key);
+      const start = todayISO();
+      const expires = addDaysISO(start, durationDays);
+      const plan: AgencySettings['v3LicensePlan'] =
+        durationDays >= 365 ? 'annual' : durationDays <= 7 ? 'trial_7d' : 'monthly';
+      const updated: AgencySettings = {
+        ...agency,
+        v3LicenseEnabled: true,
+        v3LicenseKey: key,
+        v3LicensePlan: plan,
+        v3LicenseExpiresAt: expires,
+        v3CloudSyncEnabled: true,
+      };
+      await saveAgencySettings(updated);
+      await appendLog('LICENCE_ACTIVEE', 'agency', 'main', `Licence ${plan} activée (${key}) jusqu'au ${expires}.`);
+      const msg = `Licence activée jusqu'au ${expires} (${durationDays} jours). Synchronisation Cloud débloquée.`;
+      pushToast(msg, 'success');
+      return { ok: true, message: msg };
+    },
+    [agency, saveAgencySettings, appendLog, pushToast]
+  );
+
+  const deactivateLicense = useCallback(async () => {
+    const updated: AgencySettings = {
+      ...agency,
+      v3LicensePlan: 'none',
+      v3LicenseKey: '',
+      v3TrialStartedAt: '',
+      v3LicenseExpiresAt: '',
+      v3CloudSyncEnabled: false,
+    };
+    await saveAgencySettings(updated);
+    pushToast('Licence réinitialisée. Synchronisation Google masquée.', 'info');
+  }, [agency, saveAgencySettings, pushToast]);
+
+  const updateMaintenanceCategories = useCallback(
+    async (categories: string[]) => {
+      const clean = Array.from(new Set(categories.map((c) => c.trim()).filter(Boolean)));
+      if (clean.length === 0) return;
+      await saveAgencySettings({ ...agency, maintenanceCategories: clean });
+      pushToast('Catégories de maintenance mises à jour.', 'success');
+    },
+    [agency, saveAgencySettings, pushToast]
+  );
+
   const value: AppContextValue = {
     authReady,
     user,
@@ -1302,6 +1413,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upgradeProvisionalInvoices,
     resolveReservationConflict,
     markConflictResolved,
+    licenseInfo,
+    activateTrial7Days,
+    activateLicenseKey,
+    deactivateLicense,
+    updateMaintenanceCategories,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

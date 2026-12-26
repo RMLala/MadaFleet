@@ -16,6 +16,8 @@ export const ClientsView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'actifs' | 'archives'>('actifs');
+  const [idFilter, setIdFilter] = useState<'tous' | ClientIdType>('tous');
+  const [sortBy, setSortBy] = useState<'name' | 'rentals' | 'ca'>('name');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Client | null>(null);
   const [detailClient, setDetailClient] = useState<Client | null>(null);
@@ -84,17 +86,38 @@ export const ClientsView: React.FC = () => {
     setShowModal(false);
   };
 
+  const getClientHistory = (clientId: string) =>
+    reservations.filter((r) => r.clientId === clientId).sort((a, b) => b.startDate.localeCompare(a.startDate));
+
+  const getClientSpent = (clientId: string) =>
+    reservations
+      .filter((r) => r.clientId === clientId && r.status !== 'annulee')
+      .reduce((acc, r) => acc + r.totalAmount, 0);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    return clients.filter((c) => {
+    const list = clients.filter((c) => {
       if (filter === 'archives' ? !c.archived : c.archived) return false;
+      if (idFilter !== 'tous' && c.idType !== idFilter) return false;
       if (!q) return true;
       return `${c.fullName} ${c.phone} ${c.idNumber} ${c.licenseNumber || ''}`.toLowerCase().includes(q);
     });
-  }, [clients, search, filter]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'rentals') return getClientHistory(b.id).length - getClientHistory(a.id).length;
+      if (sortBy === 'ca') return getClientSpent(b.id) - getClientSpent(a.id);
+      return a.fullName.localeCompare(b.fullName, 'fr');
+    });
+  }, [clients, reservations, search, filter, idFilter, sortBy]);
 
-  const getClientHistory = (clientId: string) =>
-    reservations.filter((r) => r.clientId === clientId).sort((a, b) => b.startDate.localeCompare(a.startDate));
+  const grandTotals = useMemo(() => {
+    return filtered.reduce(
+      (acc, c) => ({
+        rentals: acc.rentals + getClientHistory(c.id).length,
+        ca: acc.ca + getClientSpent(c.id),
+      }),
+      { rentals: 0, ca: 0 }
+    );
+  }, [filtered, reservations]);
 
   return (
     <div className="space-y-6">
@@ -115,8 +138,8 @@ export const ClientsView: React.FC = () => {
         </button>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="relative sm:col-span-2">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -126,26 +149,45 @@ export const ClientsView: React.FC = () => {
             className="w-full min-h-[42px] pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0D6E5E]/25 focus:border-[#0D6E5E]"
           />
         </div>
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-          <button
-            type="button"
-            onClick={() => setFilter('actifs')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-              filter === 'actifs' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Actifs
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('archives')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-              filter === 'archives' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Archives
-          </button>
-        </div>
+        <select
+          value={idFilter}
+          onChange={(e) => setIdFilter(e.target.value as 'tous' | ClientIdType)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="tous">Toutes pièces</option>
+          <option value="CIN">CIN uniquement</option>
+          <option value="Passeport">Passeport uniquement</option>
+        </select>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 bg-white text-sm"
+        >
+          <option value="name">Tri : Nom (A→Z)</option>
+          <option value="rentals">Tri : Nb locations</option>
+          <option value="ca">Tri : Chiffre d’affaires</option>
+        </select>
+      </div>
+
+      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start w-fit">
+        <button
+          type="button"
+          onClick={() => setFilter('actifs')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer min-h-[34px] ${
+            filter === 'actifs' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+          }`}
+        >
+          Actifs
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilter('archives')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer min-h-[34px] ${
+            filter === 'archives' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+          }`}
+        >
+          Archives
+        </button>
       </div>
 
       {filtered.length === 0 ? (
@@ -171,12 +213,14 @@ export const ClientsView: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((c) => {
                   const history = getClientHistory(c.id);
-                  const spent = history
-                    .filter((r) => r.status !== 'annulee')
-                    .reduce((acc, r) => acc + r.totalAmount, 0);
+                  const spent = getClientSpent(c.id);
                   const licDays = daysUntil(c.licenseExpiry);
                   return (
-                    <tr key={c.id} className="hover:bg-slate-50/80">
+                    <tr
+                      key={c.id}
+                      onClick={() => setDetailClient(c)}
+                      className="hover:bg-slate-50/80 cursor-pointer"
+                    >
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-medium text-slate-900">{c.fullName}</div>
                         <div className="text-xs text-slate-500">{c.phone}{c.status === 'surveille' ? ' · À surveiller' : ''}</div>
@@ -197,7 +241,7 @@ export const ClientsView: React.FC = () => {
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
                         {formatAr(spent)}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -231,6 +275,16 @@ export const ClientsView: React.FC = () => {
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/80 font-semibold text-slate-900">
+                  <td colSpan={3} className="py-3 px-4 text-xs uppercase tracking-wide text-slate-600">
+                    Total général ({filtered.length} client{filtered.length > 1 ? 's' : ''})
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums">{grandTotals.rentals}</td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">{formatAr(grandTotals.ca)}</td>
+                  <td />
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
