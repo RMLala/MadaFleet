@@ -18,15 +18,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android-release:
     name: Build signé API 29 -> 36
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     env:
       JAVA_VERSION: '21'
-      NODE_VERSION: '20'
+      NODE_VERSION: '22'
       MIN_SDK: '29'
       TARGET_SDK: '36'
       COMPILE_SDK: '36'
@@ -37,27 +41,35 @@ jobs:
       - name: Checkout du dépôt
         uses: actions/checkout@v4
 
+      # IMPORTANT: aligné sur GPSFam_AI (Node 22), SANS `cache: 'npm'`
+      # car MadaFleet utilise bun.lock et n'a pas de package-lock.json.
       - name: Installer Node.js ${{ env.NODE_VERSION }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
 
       - name: Installer Java ${{ env.JAVA_VERSION }} (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
+          cache: 'gradle'
 
+      # Pattern exact qui fait réussir GPSFam_AI : platform-tools puis sdkmanager
       - name: Configurer Android SDK (API ${{ env.COMPILE_SDK }})
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools'
+
+      - name: Accepter les licences et installer SDK API 36 & Build Tools 36
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Installer les dépendances web
         run: |
           if [ -f package-lock.json ]; then
-            npm ci || npm install --legacy-peer-deps
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
             npm install --legacy-peer-deps
           fi
@@ -67,9 +79,9 @@ jobs:
         env:
           CI: 'false'
 
-      - name: Installer Capacitor (core, cli, android)
+      - name: Installer Capacitor (core, cli, android, filesystem)
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 --legacy-peer-deps
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/filesystem@^7.0.0 --legacy-peer-deps
 
       - name: Initialiser et synchroniser le projet Android
         run: |
@@ -98,7 +110,6 @@ jobs:
           }
           EOF
 
-          # Éviter les OOM Gradle fréquents sur les builds Android CI (type GPSFamily)
           if [ -f android/gradle.properties ]; then
             sed -i '/org.gradle.jvmargs/d' android/gradle.properties
           fi
@@ -109,7 +120,6 @@ jobs:
           android.enableJetifier=false
           EOF
 
-          # Compatibilité Kotlin/Java 21 pour éviter les erreurs de mismatch JDK
           cat <<'EOF' > android/app/compile-options-patch.gradle
           android {
               compileOptions {
@@ -137,10 +147,7 @@ jobs:
             exit 1
           fi
 
-          # Installer Pillow si ImageMagick n'est pas disponible
-          if ! command -v convert >/dev/null 2>&1; then
-            python3 -m pip install --quiet pillow
-          fi
+          python3 -m pip install --quiet pillow
 
           RES_DIR="android/app/src/main/res"
           python3 - <<PYEOF
@@ -176,7 +183,6 @@ jobs:
           for folder, size in fg_sizes.items():
               out_dir = os.path.join(res_dir, folder)
               os.makedirs(out_dir, exist_ok=True)
-              # Padding de sécurité 72% pour icône adaptative Android sans rognage
               fg_canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
               inner = int(size * 0.72)
               resized = mask.resize((inner, inner), Image.Resampling.LANCZOS)
@@ -205,38 +211,55 @@ jobs:
           EOF
           cp "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml"
 
-      - name: Configurer google-services.json (optionnel via secret org)
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      - name: Permissions réseau, notifications et sauvegarde locale (Download/backup)
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
-            echo "google-services.json injecté."
-          else
-            echo "Aucun secret GOOGLE_SERVICES_JSON_BASE64 fourni (mode Web SDK dans WebView)."
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.ACCESS_NETWORK_STATE" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <application/' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.POST_NOTIFICATIONS" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <application/' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.WRITE_EXTERNAL_STORAGE" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" \/>\n    <application/' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.READ_EXTERNAL_STORAGE" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" \/>\n    <application/' "$MANIFEST"
+          fi
+          if ! grep -q "requestLegacyExternalStorage" "$MANIFEST"; then
+            sed -i 's/<application /<application android:requestLegacyExternalStorage="true" /' "$MANIFEST"
           fi
 
-      - name: Configurer la signature release (secrets organisation RMLala)
+      - name: Vérifier et configurer la signature release (secrets organisation RMLala)
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
-            echo "::warning::Secrets de signature RMLala absents. Génération d'un APK release non signé."
+          MISSING=0
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::warning::Secret KEYSTORE_BASE64 absent ou inaccessible"; MISSING=1; fi
+          if [ -z "$KEY_ALIAS" ]; then echo "::warning::Secret KEY_ALIAS absent ou inaccessible"; MISSING=1; fi
+          if [ -z "$KEYSTORE_PASSWORD" ]; then echo "::warning::Secret KEYSTORE_PASSWORD absent ou inaccessible"; MISSING=1; fi
+          if [ -z "$KEY_PASSWORD" ]; then echo "::warning::Secret KEY_PASSWORD absent ou inaccessible"; MISSING=1; fi
+          if [ "$MISSING" -ne 0 ]; then
+            echo "::warning::Vérifie les 4 secrets dans https://github.com/organizations/RMLala/settings/secrets/actions. Génération d'un APK release non signé."
             echo "IS_SIGNED=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$GITHUB_WORKSPACE/android/app/release-key.jks"
+          test -s "$GITHUB_WORKSPACE/android/app/release-key.jks"
           echo "IS_SIGNED=true" >> "$GITHUB_ENV"
 
           cat <<'EOF' > android/app/signing-release.gradle
           android {
               signingConfigs {
                   release {
-                      storeFile file("release.jks")
+                      storeFile file("release-key.jks")
                       storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                       keyAlias System.getenv("ANDROID_KEY_ALIAS")
                       keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
@@ -257,28 +280,25 @@ jobs:
           EOF
           echo "apply from: 'signing-release.gradle'" >> android/app/build.gradle
 
-      - name: Permissions réseau et thème sans edge-to-edge bloquant
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.ACCESS_NETWORK_STATE" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <application/' "$MANIFEST"
-          fi
-
-      - name: Rendre gradlew exécutable et compiler l'APK release
+      - name: Compiler l'APK release
         working-directory: android
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
           if [ "${{ inputs.build_aab }}" = "true" ]; then
             ./gradlew bundleRelease --no-daemon --stacktrace
           fi
+
+      - name: Vérifier la signature APK (apksigner)
+        if: env.IS_SIGNED == 'true'
+        run: |
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -s "$APK"
+          $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs "$APK"
 
       - name: Publier l'APK release en artifact
         uses: actions/upload-artifact@v4
@@ -293,4 +313,4 @@ jobs:
 
       - name: Nettoyer le keystore temporaire
         if: always()
-        run: rm -f android/app/release.jks
+        run: rm -f "$GITHUB_WORKSPACE/android/app/release-key.jks"

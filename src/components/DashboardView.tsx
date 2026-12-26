@@ -21,12 +21,12 @@ import {
 } from 'recharts';
 import { useApp } from '../contexts/AppContext';
 import {
-  daysUntil,
   formatAr,
   formatDateFR,
   RESERVATION_STATUS_LABELS,
   todayISO,
 } from '../lib/format';
+import { KpiCard } from './ui/KpiCard';
 import type { AppRoute } from '../types';
 
 interface Props {
@@ -44,6 +44,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     expenses,
     conflicts,
     provisionalInvoices,
+    expiryAlerts,
     pendingMutations,
     isOnline,
     agency,
@@ -56,14 +57,12 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
   const metrics = useMemo(() => {
     const thisMonth = today.slice(0, 7);
 
-    // Chiffre d'affaires facturé / réservé sur la période (hors annulées)
     const caRes = activeReservations.filter(
       (r) => r.status !== 'annulee' && r.startDate.startsWith(thisMonth)
     );
     const caTTC = caRes.reduce((acc, r) => acc + r.totalAmount, 0);
     const caHT = caRes.reduce((acc, r) => acc + Math.max(0, r.totalAmount - (r.taxAmount || 0)), 0);
 
-    // Encaissements réels du mois (hors cautions)
     const encaissements =
       payments
         .filter((p) => p.date.startsWith(thisMonth) && (p.type === 'acompte' || p.type === 'solde' || p.type === 'frais'))
@@ -99,7 +98,6 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     };
   }, [activeVehicles, activeReservations, payments, expenses, maintenance, today]);
 
-  // 6-month CA HT vs Charges chart data
   const chartData = useMemo(() => {
     const months: Array<{ key: string; label: string; ca: number; charges: number }> = [];
     const now = new Date();
@@ -123,7 +121,6 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     return months;
   }, [activeReservations, expenses, maintenance]);
 
-  // Urgent alerts
   const alerts = useMemo(() => {
     const list: Array<{ id: string; level: 'high' | 'medium'; title: string; detail: string; route: AppRoute }> = [];
 
@@ -131,8 +128,8 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
       list.push({
         id: 'alert_conflicts',
         level: 'high',
-        title: `${conflicts.length} conflit(s) de réservation hors ligne`,
-        detail: 'Chevauchement détecté sur un même véhicule — arbitrage gérant requis.',
+        title: `${conflicts.length} conflit(s) de réservation`,
+        detail: 'Chevauchement détecté sur un même véhicule.',
         route: 'settings',
       });
     }
@@ -141,42 +138,25 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
       list.push({
         id: 'alert_prov_inv',
         level: 'medium',
-        title: `${provisionalInvoices.length} facture(s) provisoire(s) à numéroter`,
-        detail: 'À convertir en numéro fiscal officiel FAC dès reconnexion.',
+        title: `${provisionalInvoices.length} facture(s) provisoire(s)`,
+        detail: 'À numéroter en facture officielle.',
         route: 'documents',
       });
     }
 
-    for (const v of activeVehicles) {
-      const ins = daysUntil(v.insuranceExpiry);
-      if (ins !== null && ins <= 30) {
-        list.push({
-          id: `ins_${v.id}`,
-          level: ins <= 7 ? 'high' : 'medium',
-          title: `Assurance ${v.plate}`,
-          detail: ins < 0 ? `Expirée depuis ${Math.abs(ins)} j` : `Expire dans ${ins} j (${formatDateFR(v.insuranceExpiry)})`,
-          route: 'vehicles',
-        });
-      }
-      const insp = daysUntil(v.inspectionExpiry);
-      if (insp !== null && insp <= 30) {
-        list.push({
-          id: `insp_${v.id}`,
-          level: insp <= 7 ? 'high' : 'medium',
-          title: `Visite technique ${v.plate}`,
-          detail: insp < 0 ? `Expirée depuis ${Math.abs(insp)} j` : `Expire dans ${insp} j (${formatDateFR(v.inspectionExpiry)})`,
-          route: 'vehicles',
-        });
-      }
-      if (v.nextServiceMileage && v.nextServiceMileage - v.mileage <= 2000) {
-        list.push({
-          id: `svc_${v.id}`,
-          level: v.mileage >= v.nextServiceMileage ? 'high' : 'medium',
-          title: `Vidange proche ${v.plate}`,
-          detail: `${v.mileage.toLocaleString('fr-FR')} km / seuil ${v.nextServiceMileage.toLocaleString('fr-FR')} km`,
-          route: 'maintenance',
-        });
-      }
+    for (const ea of expiryAlerts) {
+      list.push({
+        id: ea.id,
+        level: ea.level,
+        title: ea.title,
+        detail: ea.body,
+        route:
+          ea.kind === 'permis_chauffeur'
+            ? 'drivers'
+            : ea.kind === 'vidange'
+            ? 'maintenance'
+            : 'vehicles',
+      });
     }
 
     for (const r of activeReservations) {
@@ -193,7 +173,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
     }
 
     return list.slice(0, 6);
-  }, [activeVehicles, activeReservations, vehicles, conflicts, provisionalInvoices, today]);
+  }, [conflicts, provisionalInvoices, expiryAlerts, activeReservations, vehicles, today]);
 
   const upcomingMovements = useMemo(() => {
     return activeReservations
@@ -204,7 +184,6 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
 
   return (
     <div className="space-y-6">
-      {/* Header row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Tableau de bord</h1>
@@ -212,7 +191,7 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
             Vue d’exploitation du {formatDateFR(today)} · {activeVehicles.length} véhicules suivis
             {agency.tvaEnabled ? ` · TVA ${agency.tvaRate}%` : ' · Régime HT'}
             {!isOnline ? ' · Mode hors ligne' : ''}
-            {pendingMutations.length > 0 ? ` · ${pendingMutations.length} en attente synchro` : ''}
+            {pendingMutations.length > 0 ? ' · Sauvegarde en attente' : ''}
           </p>
         </div>
         <button
@@ -225,81 +204,54 @@ export const DashboardView: React.FC<Props> = ({ onNavigate, onQuickNewReservati
         </button>
       </div>
 
-      {/* Clickable KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
-          type="button"
+      {/* Aligned KPI Strip with Formula Tooltips */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+        <KpiCard
+          label="CA du mois (HT)"
+          value={formatAr(metrics.caHT)}
+          formula="Somme des montants HT des réservations non annulées débutant ce mois-ci."
           onClick={() => onNavigate('finance')}
-          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Chiffre d’affaires (mois HT)</span>
-            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {formatAr(metrics.caHT)}
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            TTC : {formatAr(metrics.caTTC)} · Rés.{' '}
-            <span className={metrics.resultatExploitation >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
-              {formatAr(metrics.resultatExploitation)}
+          subtext={
+            <span>
+              Résultat :{' '}
+              <span className={metrics.resultatExploitation >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
+                {formatAr(metrics.resultatExploitation)}
+              </span>
             </span>
-          </div>
-        </button>
+          }
+        />
 
-        <button
-          type="button"
+        <KpiCard
+          label="Encaissements (mois)"
+          value={formatAr(metrics.encaissements)}
+          formula="Acomptes + soldes + frais encaissés ce mois − remboursements clients (hors cautions)."
           onClick={() => onNavigate('payments')}
-          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Encaissements (mois)</span>
-            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {formatAr(metrics.encaissements)}
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            Cash-flow net :{' '}
-            <span className={metrics.cashFlowNet >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
-              {formatAr(metrics.cashFlowNet)}
+          subtext={
+            <span>
+              Cash-flow :{' '}
+              <span className={metrics.cashFlowNet >= 0 ? 'text-[#0D6E5E] font-medium' : 'text-red-700 font-medium'}>
+                {formatAr(metrics.cashFlowNet)}
+              </span>
             </span>
-          </div>
-        </button>
+          }
+        />
 
-        <button
-          type="button"
+        <KpiCard
+          label="Taux d’occupation"
+          value={`${metrics.occupancyRate} %`}
+          formula="(Véhicules actuellement loués ÷ Total véhicules actifs) × 100."
           onClick={() => onNavigate('planning')}
-          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Taux d’occupation</span>
-            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {metrics.occupancyRate} %
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            {metrics.rentedCount} loué(s) · {metrics.availableCount} disponible(s)
-          </div>
-        </button>
+          subtext={`${metrics.rentedCount} loué(s) · ${metrics.availableCount} dispo(s)`}
+        />
 
-        <button
-          type="button"
+        <KpiCard
+          label="Atelier & Alertes"
+          value={`${alerts.length}`}
+          formula="Assurances, visites techniques, permis chauffeurs (seuil configurable), vidanges, retards et conflits."
           onClick={() => onNavigate(alerts.length > 0 ? alerts[0].route : 'maintenance')}
-          className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Atelier & Alertes</span>
-            <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#0D6E5E]" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums tracking-tight">
-            {alerts.length}
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500">
-            {metrics.maintenanceCount} en atelier · {conflicts.length} conflit(s)
-          </div>
-        </button>
+          valueTone={alerts.length > 0 ? 'warning' : 'default'}
+          subtext={`${metrics.maintenanceCount} en atelier · ${conflicts.length} conflit(s)`}
+        />
       </div>
 
       {/* Main split */}

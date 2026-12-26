@@ -1,16 +1,13 @@
 import React, { useState } from 'react';
 import {
-  Cloud,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
   ShieldCheck,
   Smartphone,
-  WifiOff,
-  ArrowRight,
-  LogOut,
-  Clock,
-  KeyRound,
   Sparkles,
-  CheckCircle2,
-  AlertTriangle,
+  WifiOff,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { ASSET_IMAGES } from '../types';
@@ -18,14 +15,11 @@ import { PWAInstallButton } from './ui/PWAInstallButton';
 
 export const LoginScreen: React.FC = () => {
   const {
-    signInWithGoogle,
     enterLocalMode,
-    authError,
-    user,
-    profile,
-    logout,
+    enterCloudMode,
     isOnline,
     licenseInfo,
+    appforgeBusy,
     activateTrial7Days,
     activateLicenseKey,
   } = useApp();
@@ -33,60 +27,18 @@ export const LoginScreen: React.FC = () => {
   const [showKeyForm, setShowKeyForm] = useState(false);
   const [licenseInput, setLicenseInput] = useState('');
   const [licenseFeedback, setLicenseFeedback] = useState<{ ok: boolean; message: string } | null>(null);
-  const [activating, setActivating] = useState(false);
 
   const handleActivateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    setActivating(true);
     const res = await activateLicenseKey(licenseInput);
     setLicenseFeedback(res);
     if (res.ok) setLicenseInput('');
-    setActivating(false);
   };
 
   const handleStartTrial = async () => {
-    setActivating(true);
-    await activateTrial7Days();
-    setLicenseFeedback({
-      ok: true,
-      message: 'Essai gratuit 7 jours activé. La connexion Google Cloud Sync est maintenant disponible.',
-    });
-    setActivating(false);
+    const res = await activateTrial7Days();
+    setLicenseFeedback(res);
   };
-
-  // Signed in but waiting for Gérant approval
-  if (user && profile && !profile.active) {
-    return (
-      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-7 space-y-5">
-          <div className="flex items-center gap-3 text-amber-700">
-            <Clock className="w-6 h-6 shrink-0" />
-            <h1 className="text-xl font-semibold text-slate-900">Compte en attente de validation</h1>
-          </div>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Votre compte <strong className="text-slate-900">{user.email}</strong> est bien authentifié, mais l’accès aux données de l’agence doit être activé par le gérant dans <em>Paramètres → Équipe & rôles</em>.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button
-              type="button"
-              onClick={enterLocalMode}
-              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Ouvrir en mode local
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg bg-slate-900 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Se déconnecter</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen grid lg:grid-cols-12 bg-[#F7F8FA]">
@@ -112,27 +64,27 @@ export const LoginScreen: React.FC = () => {
               Votre agence de location à Madagascar, fiable avec ou sans Internet.
             </h1>
             <p className="text-slate-200 text-base leading-relaxed">
-              Pilotez la flotte, les réservations sans doublon, les départs et retours, les paiements MVola / Orange Money / Airtel Money, les contrats et factures signés à l’écran, avec export PDF et partage WhatsApp/Gmail.
+              Pilotez la flotte, les réservations sans doublon, les chauffeurs et primes, les paiements MVola / Orange Money / Airtel Money, les contrats et factures signés à l’écran, avec export PDF et partage WhatsApp/Gmail.
             </p>
             <div className="grid grid-cols-3 gap-6 pt-6 border-t border-white/15 text-sm">
               <div>
                 <div className="font-semibold text-white">Offline-first</div>
-                <div className="text-slate-300 text-xs mt-1">Cache local persistant et synchro automatique</div>
+                <div className="text-slate-300 text-xs mt-1">Stockage local fiable et sauvegarde Cloud automatique</div>
               </div>
               <div>
-                <div className="font-semibold text-white">Licence V3</div>
-                <div className="text-slate-300 text-xs mt-1">Essai 7 jours ou clé RMLala pour le Cloud</div>
+                <div className="font-semibold text-white">Essai 7 jours</div>
+                <div className="text-slate-300 text-xs mt-1">Activation rapide par essai ou clé de licence</div>
               </div>
               <div>
-                <div className="font-semibold text-white">Rôles stricts</div>
-                <div className="text-slate-300 text-xs mt-1">Accès Gérant et Agent sécurisés par Firebase</div>
+                <div className="font-semibold text-white">Alertes auto</div>
+                <div className="text-slate-300 text-xs mt-1">Rappels assurance, visite technique et permis</div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Right auth panel */}
+      {/* Right panel */}
       <div className="lg:col-span-5 flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md space-y-6">
           <div className="lg:hidden flex items-center gap-3">
@@ -146,14 +98,13 @@ export const LoginScreen: React.FC = () => {
           </div>
 
           <div className="space-y-1.5">
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900">Espace équipe</h2>
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900">Ouvrir MadaFleet</h2>
             <p className="text-sm text-slate-600">
-              Application réservée au gérant et aux agents. Devise : Ariary (Ar).
+              Application de gestion d’agence. Devise : Ariary (Ar).
             </p>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            {/* License status / gate for Google Cloud Sync */}
             {licenseInfo.cloudUnlocked ? (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 text-xs font-medium text-[#0D6E5E]">
@@ -162,12 +113,11 @@ export const LoginScreen: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={signInWithGoogle}
-                  disabled={!isOnline}
-                  className="w-full min-h-[48px] flex items-center justify-center gap-3 rounded-xl bg-[#0D6E5E] text-white font-medium text-sm hover:bg-[#095246] disabled:opacity-50 transition-colors cursor-pointer px-4"
+                  onClick={enterCloudMode}
+                  className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-[#0D6E5E] text-white font-medium text-sm hover:bg-[#095246] transition-colors cursor-pointer px-4"
                 >
-                  <Cloud className="w-4 h-4 shrink-0" />
-                  <span>Continuer avec Google (Cloud Sync)</span>
+                  <span>Entrer dans l’application</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
             ) : (
@@ -182,13 +132,13 @@ export const LoginScreen: React.FC = () => {
                     <span>
                       {licenseInfo.status === 'expired'
                         ? licenseInfo.label
-                        : 'Synchronisation Cloud Google verrouillée (Règles V3)'}
+                        : 'Activation de la sauvegarde Cloud'}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {licenseInfo.status === 'expired'
-                      ? 'Votre licence est expirée : la consultation locale et l’export PDF/CSV restent accessibles, mais la synchro Firebase et les nouvelles écritures sont suspendues jusqu’au renouvellement.'
-                      : 'Activez l’essai gratuit de 7 jours ou saisissez votre code de licence RMLala pour débloquer la synchronisation Google Firebase.'}
+                      ? 'Votre licence est expirée. Vos données locales et exports PDF/CSV restent accessibles.'
+                      : 'Démarrez l’essai gratuit de 7 jours ou saisissez votre clé de licence pour activer la sauvegarde Cloud.'}
                   </p>
                 </div>
 
@@ -196,11 +146,11 @@ export const LoginScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleStartTrial}
-                    disabled={activating}
+                    disabled={appforgeBusy || !isOnline}
                     className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-xl bg-[#0D6E5E] text-white font-medium text-sm hover:bg-[#095246] disabled:opacity-50 transition-colors cursor-pointer px-4"
                   >
                     <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>Démarrer l’essai gratuit 7 jours</span>
+                    <span>{appforgeBusy ? 'Activation…' : 'Démarrer l’essai gratuit 7 jours'}</span>
                   </button>
                 )}
 
@@ -210,7 +160,7 @@ export const LoginScreen: React.FC = () => {
                   className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 text-slate-700 font-medium text-xs hover:bg-slate-50 transition-colors cursor-pointer px-4"
                 >
                   <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                  <span>{showKeyForm ? 'Masquer la saisie de clé' : 'Déjà licencié · Saisir un code RMLala'}</span>
+                  <span>{showKeyForm ? 'Masquer la saisie' : 'J’ai déjà une clé de licence'}</span>
                 </button>
 
                 {showKeyForm && (
@@ -219,15 +169,15 @@ export const LoginScreen: React.FC = () => {
                       type="text"
                       value={licenseInput}
                       onChange={(e) => setLicenseInput(e.target.value)}
-                      placeholder="Ex: RML-MF3-M2026-8841"
+                      placeholder="APF-XXXXX-XXXXX-XXXXX-XXXXX"
                       className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#0D6E5E]/25 focus:border-[#0D6E5E]"
                     />
                     <button
                       type="submit"
-                      disabled={activating || !licenseInput.trim()}
+                      disabled={appforgeBusy || !licenseInput.trim() || !isOnline}
                       className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                     >
-                      Valider le code de licence
+                      {appforgeBusy ? 'Vérification…' : 'Activer la licence'}
                     </button>
                   </form>
                 )}
@@ -261,19 +211,13 @@ export const LoginScreen: React.FC = () => {
               className="w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-slate-800 font-medium text-sm hover:bg-slate-50 transition-colors cursor-pointer px-4"
             >
               <WifiOff className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>Utiliser en mode local hors ligne</span>
+              <span>Continuer en mode hors ligne</span>
               <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
-            {authError && (
-              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {authError}
-              </p>
-            )}
-
             {!isOnline && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                Aucun réseau détecté. Utilisez le mode local hors ligne pour travailler immédiatement ; vos données resteront sauvegardées sur cet appareil.
+                Aucun réseau détecté. Toutes vos données restent sauvegardées localement sur cet appareil.
               </p>
             )}
           </div>
@@ -281,11 +225,11 @@ export const LoginScreen: React.FC = () => {
           <div className="space-y-2.5 text-xs text-slate-500">
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#0D6E5E] shrink-0" />
-              <span>Chiffrement & règles d’accès strictes par rôle sur Cloud Firestore</span>
+              <span>Sauvegarde Cloud sécurisée Cloudflare & fonctionnement hors ligne</span>
             </div>
             <div className="flex items-center gap-2.5">
               <Smartphone className="w-4 h-4 text-[#0D6E5E] shrink-0" />
-              <span>Installable sur Android & iOS comme application autonome (PWA)</span>
+              <span>Compatible téléphone Android (APK / PWA) et ordinateur</span>
             </div>
           </div>
 

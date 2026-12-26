@@ -3,6 +3,7 @@ import { CheckCircle2, Lock, Plus, Search, Tags, Trash2, Wrench, Pencil, Check, 
 import { useApp } from '../contexts/AppContext';
 import { formatAr, formatDateFR, generateId, todayISO } from '../lib/format';
 import { DEFAULT_MAINTENANCE_CATEGORIES, type MaintenanceRecord, type MaintenanceStatus } from '../types';
+import { KpiCard } from './ui/KpiCard';
 import { Modal } from './ui/Modal';
 
 const STATUS_LABELS: Record<MaintenanceStatus, string> = {
@@ -202,6 +203,30 @@ export const MaintenanceView: React.FC = () => {
             <span>Nouvelle intervention</span>
           </button>
         </div>
+      </div>
+
+      {/* Aligned KPI summary strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+        <KpiCard
+          label="Coût atelier affiché"
+          value={formatAr(totalCost)}
+          formula="Somme des coûts des interventions correspondant aux filtres actifs."
+          subtext={`${filtered.length} intervention(s)`}
+        />
+        <KpiCard
+          label="Impayés atelier"
+          value={formatAr(unpaidTotal)}
+          formula="Somme des interventions affichées marquées comme non payées (dette)."
+          valueTone={unpaidTotal > 0 ? 'danger' : 'default'}
+          subtext={unpaidTotal > 0 ? 'À régler' : 'Tout est payé'}
+        />
+        <KpiCard
+          label="Véhicules bloqués"
+          value={String(activeBlocked)}
+          formula="Interventions non terminées avec l’option « Bloquer le véhicule » activée."
+          valueTone={activeBlocked > 0 ? 'warning' : 'primary'}
+          subtext="Indisponibles à la location"
+        />
       </div>
 
       {/* Aligned mobile filter & sort bar */}

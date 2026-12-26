@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, Download, Plus, Search, Trash2 } from 'lucide-react';
+import { Download, Plus, Search, Trash2 } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -21,6 +21,7 @@ import {
   todayISO,
 } from '../lib/format';
 import type { AppRoute, ExpenseCategory, PaymentMethod } from '../types';
+import { KpiCard } from './ui/KpiCard';
 import { Modal } from './ui/Modal';
 
 const EXPENSE_LABELS: Record<ExpenseCategory, string> = {
@@ -52,6 +53,7 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
     pushToast,
   } = useApp();
 
+  const [sectionTab, setSectionTab] = useState<'global' | 'depenses' | 'rentabilite' | 'creances'>('global');
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [expSearch, setExpSearch] = useState('');
   const [expCatFilter, setExpCatFilter] = useState<'toutes' | ExpenseCategory>('toutes');
@@ -268,126 +270,154 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
         </div>
       </div>
 
+      {/* Section quick switcher */}
+      <div className="inline-flex flex-wrap gap-1 p-1 bg-slate-100 rounded-lg max-w-full">
+        {([
+          ['global', 'Synthèse'],
+          ['depenses', `Dépenses & Charges (${formatAr(finance.chargesExploitation)})`],
+          ['rentabilite', 'Rentabilité véhicules'],
+          ['creances', `Créances (${finance.creancesList.length})`],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSectionTab(id)}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+              sectionTab === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* BLOC 1 : COMPTE DE RÉSULTAT / EXPLOITATION */}
       <section className="space-y-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           1 · Compte de résultat (Exploitation)
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <button
-            type="button"
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+          <KpiCard
+            label="Chiffre d’affaires (HT)"
+            value={formatAr(finance.caHT)}
+            formula="Total TTC des réservations non annulées − TVA collectée."
             onClick={() => onNavigate?.('reservations')}
-            className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Chiffre d’affaires (HT)</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D6E5E]" />
-            </div>
-            <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900">
-              {formatAr(finance.caHT)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 font-mono">
-              TTC : {formatAr(finance.caTTC)} · TVA : {formatAr(finance.tvaCollectee)}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate?.('maintenance')}
-            className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-5 transition-colors cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Charges d’exploitation</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D6E5E]" />
-            </div>
-            <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900">
-              {formatAr(finance.chargesExploitation)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 font-mono">
-              Dép. : {formatAr(finance.totalExpenses)} · Atelier : {formatAr(finance.totalMaintenance)}
-            </div>
-          </button>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="text-xs text-slate-500">Marge opérationnelle</div>
-            <div className={`mt-1.5 text-xl font-bold font-mono tabular-nums ${finance.margePct >= 0 ? 'text-[#0D6E5E]' : 'text-red-700'}`}>
-              {finance.margePct} %
-            </div>
-            <div className="mt-1 text-xs text-slate-500">Résultat / Produits HT</div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="text-xs text-slate-500">Résultat net d’exploitation</div>
-            <div className={`mt-1.5 text-xl font-bold font-mono tabular-nums ${finance.resultatExploitation >= 0 ? 'text-[#0D6E5E]' : 'text-red-700'}`}>
-              {formatAr(finance.resultatExploitation)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500">Produits HT − Charges totales</div>
-          </div>
+            subtext={`TTC : ${formatAr(finance.caTTC)}`}
+          />
+          <KpiCard
+            label="Charges d’exploitation"
+            value={formatAr(finance.chargesExploitation)}
+            formula="Dépenses enregistrées + coûts de maintenance/atelier (payées ou non)."
+            onClick={() => setSectionTab('depenses')}
+            subtext={`Dép. ${Math.round(finance.totalExpenses / 1000)}k · Atelier ${Math.round(finance.totalMaintenance / 1000)}k`}
+          />
+          <KpiCard
+            label="Marge opérationnelle"
+            value={`${finance.margePct} %`}
+            formula="(Résultat net d’exploitation ÷ CA HT) × 100."
+            valueTone={finance.margePct >= 0 ? 'primary' : 'danger'}
+            subtext="Rentabilité sur CA HT"
+          />
+          <KpiCard
+            label="Résultat net"
+            value={formatAr(finance.resultatExploitation)}
+            formula="CA HT (produits d’exploitation) − Charges d’exploitation totales."
+            valueTone={finance.resultatExploitation >= 0 ? 'primary' : 'danger'}
+            subtext="Produits HT − Charges"
+          />
         </div>
       </section>
 
       {/* BLOC 2 : CASH-FLOW / TRÉSORERIE */}
       <section className="space-y-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          2 · Cash-Flow & Position de trésorerie
+          2 · Cash-Flow & Trésorerie réelle
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <button
-            type="button"
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-stretch">
+          <KpiCard
+            compact
+            label="Encaissements"
+            value={formatAr(finance.encaissements)}
+            formula="Acomptes + soldes + frais encaissés − remboursements clients (hors cautions)."
+            valueTone="primary"
             onClick={() => onNavigate?.('payments')}
-            className="text-left bg-white border border-slate-200 hover:border-[#0D6E5E] rounded-xl p-4 transition-colors cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Encaissements</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D6E5E]" />
-            </div>
-            <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-[#0D6E5E]">
-              {formatAr(finance.encaissements)}
-            </div>
-          </button>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Décaissements payés</div>
-            <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-slate-900">
-              {formatAr(finance.decaissements)}
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Cash-Flow net</div>
-            <div className={`mt-1.5 text-lg font-bold font-mono tabular-nums ${finance.cashFlowNet >= 0 ? 'text-[#0D6E5E]' : 'text-red-700'}`}>
-              {formatAr(finance.cashFlowNet)}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate?.('reservations')}
-            className="text-left bg-white border border-slate-200 hover:border-amber-500 rounded-xl p-4 transition-colors cursor-pointer group"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Créances clients</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-amber-600" />
-            </div>
-            <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-amber-700">
-              {formatAr(finance.totalCreances)}
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{finance.creancesList.length} dossier(s) à solder</div>
-          </button>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Dettes & Cautions</div>
-            <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-red-700">
-              {formatAr(finance.totalDettes)}
-            </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
-              Cautions : {Math.round(finance.cautionsDetenues / 1000)}k · Impayés : {Math.round((finance.expensesUnpaid + finance.maintenanceUnpaid) / 1000)}k
-            </div>
-          </div>
+          />
+          <KpiCard
+            compact
+            label="Décaissements payés"
+            value={formatAr(finance.decaissements)}
+            formula="Dépenses marquées payées + interventions de maintenance payées."
+            onClick={() => setSectionTab('depenses')}
+          />
+          <KpiCard
+            compact
+            label="Cash-Flow net"
+            value={formatAr(finance.cashFlowNet)}
+            formula="Encaissements réels − Décaissements payés."
+            valueTone={finance.cashFlowNet >= 0 ? 'primary' : 'danger'}
+          />
+          <KpiCard
+            compact
+            label="Créances clients"
+            value={formatAr(finance.totalCreances)}
+            formula="Somme des soldes restant dus sur les réservations actives/terminées."
+            valueTone="warning"
+            onClick={() => setSectionTab('creances')}
+            subtext={`${finance.creancesList.length} dossier(s)`}
+          />
+          <KpiCard
+            compact
+            label="Dettes & Cautions"
+            value={formatAr(finance.totalDettes)}
+            formula="Cautions clients détenues à restituer + dépenses impayées + maintenance impayée."
+            valueTone="danger"
+            subtext={`Caut. ${Math.round(finance.cautionsDetenues / 1000)}k · Imp. ${Math.round((finance.expensesUnpaid + finance.maintenanceUnpaid) / 1000)}k`}
+          />
         </div>
       </section>
 
-      {/* Profitability chart */}
+      {/* DÉPENSES & CHARGES DÉTAIL (mis en avant quand on clique Dépenses ou en Vue globale) */}
+      {(sectionTab === 'depenses' || sectionTab === 'global') && (
+        <div id="expenses-section" className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Détail des charges : {formatAr(finance.chargesExploitation)}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dépenses générales : <strong className="font-mono">{formatAr(finance.totalExpenses)}</strong> + Interventions atelier :{' '}
+                <strong className="font-mono">{formatAr(finance.totalMaintenance)}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowExpenseModal(true)}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-[#0D6E5E] text-white text-xs font-medium cursor-pointer shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Saisir une dépense</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/50 text-xs">
+            <div className="px-5 py-3 flex items-center justify-between">
+              <span className="text-slate-600">Dépenses saisies ({expenses.length} ligne{expenses.length > 1 ? 's' : ''})</span>
+              <span className="font-mono font-semibold text-slate-900">{formatAr(finance.totalExpenses)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('maintenance')}
+              className="px-5 py-3 flex items-center justify-between hover:bg-slate-100/70 text-left cursor-pointer"
+            >
+              <span className="text-slate-600">Maintenance / Atelier ({maintenance.length} intervention{maintenance.length > 1 ? 's' : ''}) →</span>
+              <span className="font-mono font-semibold text-slate-900">{formatAr(finance.totalMaintenance)}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Profitability chart & table */}
+      {(sectionTab === 'global' || sectionTab === 'rentabilite') && (
+      <>
       <div className="bg-white border border-slate-200 rounded-xl p-5">
         <h2 className="text-base font-semibold text-slate-900">Chiffre d’affaires HT & Marge par véhicule (k Ar)</h2>
         <div className="h-64 w-full mt-4">
@@ -467,9 +497,16 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* Créances detail table */}
-      {finance.creancesList.length > 0 && (
+      {(sectionTab === 'global' || sectionTab === 'creances') && finance.creancesList.length === 0 && sectionTab === 'creances' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+          Aucune créance client en cours : toutes les réservations sont soldées.
+        </div>
+      )}
+      {(sectionTab === 'global' || sectionTab === 'creances') && finance.creancesList.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-100 text-sm font-semibold text-slate-900">
             Détail des créances clients ({finance.creancesList.length})
@@ -519,6 +556,7 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
       )}
 
       {/* Expenses list with search/filter/sort + Total général */}
+      {(sectionTab === 'global' || sectionTab === 'depenses') && (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <span className="text-sm font-semibold text-slate-900">Journal des dépenses ({filteredExpenses.length})</span>
@@ -623,6 +661,7 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
           </div>
         )}
       </div>
+      )}
 
       <Modal open={showExpenseModal} onClose={() => setShowExpenseModal(false)} title="Nouvelle dépense" size="md">
         <form onSubmit={handleAddExpense} className="space-y-4">

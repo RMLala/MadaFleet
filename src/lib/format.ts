@@ -170,7 +170,7 @@ export function findOverlappingReservations(
  *   ex: RML-MF3-M2026-8841 ou RML-MF3-A2026-9902
  * - Essai 7 jours : valide 7 jours à partir de v3TrialStartedAt
  * - Lorsque la licence expire : la lecture locale/export PDF/CSV restent ouverts,
- *   tandis que Cloud Sync Firebase & nouvelles écritures sont restreints jusqu'au renouvellement.
+ *   tandis que Cloud Sync Cloudflare & nouvelles écritures sont restreints jusqu'au renouvellement.
  */
 export function evaluateV3License(agency: AgencySettings): {
   status: LicenseStatus;

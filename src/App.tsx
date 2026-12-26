@@ -14,6 +14,7 @@ import {
   Settings,
   Sparkles,
   TrendingUp,
+  UserCheck,
   Users,
   Wifi,
   WifiOff,
@@ -26,6 +27,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { DashboardView } from './components/DashboardView';
 import { VehiclesView } from './components/VehiclesView';
 import { ClientsView } from './components/ClientsView';
+import { DriversView } from './components/DriversView';
 import { ReservationsView } from './components/ReservationsView';
 import { PaymentsView } from './components/PaymentsView';
 import { DocumentsView } from './components/DocumentsView';
@@ -58,6 +60,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
       { id: 'reservations', label: 'Réservations', shortLabel: 'Résas', icon: ClipboardList },
       { id: 'vehicles', label: 'Flotte', shortLabel: 'Flotte', icon: Car },
       { id: 'clients', label: 'Clients', shortLabel: 'Clients', icon: Users },
+      { id: 'drivers', label: 'Chauffeurs & Primes', shortLabel: 'Chauffeurs', icon: UserCheck },
       { id: 'maintenance', label: 'Maintenance', shortLabel: 'Atelier', icon: Wrench },
     ],
   },
@@ -66,13 +69,13 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { id: 'payments', label: 'Paiements & Cautions', shortLabel: 'Paiements', icon: CreditCard },
       { id: 'documents', label: 'Contrats & Factures', shortLabel: 'Documents', icon: FileSignature },
-      { id: 'finance', label: 'Résultats & Trésorerie', shortLabel: 'Finance', icon: TrendingUp },
+      { id: 'finance', label: 'Résultats & Dépenses', shortLabel: 'Finance', icon: TrendingUp },
     ],
   },
   {
     title: 'Système',
     items: [
-      { id: 'settings', label: 'Synchro & Paramètres', shortLabel: 'Réglages', icon: Settings },
+      { id: 'settings', label: 'Synchro & Réglages', shortLabel: 'Réglages', icon: Settings },
       { id: 'guide', label: 'Guide utilisateur', shortLabel: 'Guide', icon: BookOpen },
     ],
   },
@@ -80,19 +83,18 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
 
 const AppShell: React.FC = () => {
   const {
-    authReady,
     workspaceMode,
-    user,
-    profile,
-    isAdmin,
     isOnline,
     isSyncing,
-    hasFirestorePendingWrites,
     pendingMutations,
     conflicts,
+    expiryAlerts,
     toasts,
     dismissToast,
-    syncNow,
+    autoSyncPausedReason,
+    clearAutoSyncPause,
+    restorePoints,
+    restoreFromRestorePoint,
     logout,
     agency,
     licenseInfo,
@@ -103,22 +105,7 @@ const AppShell: React.FC = () => {
   const [autoOpenNewRes, setAutoOpenNewRes] = useState(false);
   const [docTargetResId, setDocTargetResId] = useState<string | null>(null);
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-slate-600">
-          <div className="w-10 h-10 rounded-xl bg-[#0D6E5E] text-white flex items-center justify-center font-bold text-xl">
-            M
-          </div>
-          <div className="text-sm font-medium">Chargement de MadaFleet…</div>
-        </div>
-      </div>
-    );
-  }
-
-  // Gate: require either signed-in active staff OR explicit local offline mode
-  const isAuthorized = workspaceMode === 'local' || Boolean(user && (isAdmin || profile?.active));
-  if (!isAuthorized) {
+  if (!workspaceMode) {
     return <LoginScreen />;
   }
 
@@ -128,7 +115,7 @@ const AppShell: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  const syncBadgeCount = pendingMutations.length + conflicts.length;
+  const badgeCount = pendingMutations.length + conflicts.length + expiryAlerts.filter((a) => a.level === 'high').length;
   const bottomTabs: AppRoute[] = ['dashboard', 'reservations', 'planning', 'finance'];
 
   return (
@@ -154,7 +141,7 @@ const AppShell: React.FC = () => {
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = route === item.id;
-                const showAlert = item.id === 'settings' && syncBadgeCount > 0;
+                const showAlert = item.id === 'settings' && badgeCount > 0;
                 return (
                   <button
                     key={item.id}
@@ -169,8 +156,8 @@ const AppShell: React.FC = () => {
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="flex-1 text-left truncate">{item.label}</span>
                     {showAlert && (
-                      <span className="font-mono text-[11px] font-semibold text-red-700">
-                        {syncBadgeCount}
+                      <span className="font-mono text-[11px] font-semibold text-amber-700">
+                        {badgeCount}
                       </span>
                     )}
                   </button>
@@ -181,29 +168,30 @@ const AppShell: React.FC = () => {
         </nav>
 
         <div className="p-3 border-t border-slate-100 space-y-2.5">
-          {/* Connectivity / Sync status */}
           <button
             type="button"
-            onClick={() => (workspaceMode === 'firebase' && isOnline && licenseInfo.cloudUnlocked ? syncNow() : navigate('settings'))}
+            onClick={() => navigate('settings')}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             {isSyncing ? (
               <RefreshCw className="w-3.5 h-3.5 text-[#0D6E5E] animate-spin shrink-0" />
+            ) : autoSyncPausedReason ? (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
             ) : isOnline ? (
               <Wifi className="w-3.5 h-3.5 text-[#0D6E5E] shrink-0" />
             ) : (
               <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
             )}
             <span className="truncate font-medium">
-              {!isOnline
-                ? 'Hors ligne (cache actif)'
-                : workspaceMode === 'local'
-                ? 'Mode local hors ligne'
+              {autoSyncPausedReason
+                ? 'Synchro en pause (sécurité)'
+                : !isOnline
+                ? 'Hors ligne (local actif)'
                 : !licenseInfo.cloudUnlocked
-                ? 'Synchro en pause (licence)'
-                : hasFirestorePendingWrites || pendingMutations.length > 0
-                ? `${pendingMutations.length || 1} en attente synchro`
-                : 'Cloud synchronisé'}
+                ? 'Mode local (Cloud inactif)'
+                : pendingMutations.length > 0
+                ? 'Sauvegarde en attente'
+                : 'Cloud prêt'}
             </span>
           </button>
 
@@ -211,19 +199,15 @@ const AppShell: React.FC = () => {
 
           <div className="flex items-center justify-between gap-2 px-2 pt-1">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 truncate">
-                {workspaceMode === 'local' ? 'Équipe locale' : profile?.displayName || user?.email}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {isAdmin ? 'Gérant' : 'Agent'}
-              </div>
+              <div className="text-xs font-semibold text-slate-900 truncate">{agency.name}</div>
+              <div className="text-[11px] text-slate-500">Gestion locale & Cloud</div>
             </div>
             <button
               type="button"
               onClick={logout}
               className="p-2 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer shrink-0"
-              title="Déconnexion"
-              aria-label="Déconnexion"
+              title="Écran d’accueil"
+              aria-label="Écran d’accueil"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -233,7 +217,6 @@ const AppShell: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Compact Mobile Top Bar (52px) */}
         <header className="lg:hidden sticky top-0 z-30 h-13 px-4 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center justify-between gap-3 pt-safe">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-7 h-7 rounded-md bg-[#0D6E5E] text-white flex items-center justify-center font-bold text-sm shrink-0">
@@ -260,12 +243,11 @@ const AppShell: React.FC = () => {
               ) : (
                 <WifiOff className="w-3.5 h-3.5 text-amber-600" />
               )}
-              <span>{isOnline ? (syncBadgeCount > 0 ? `${syncBadgeCount}` : 'Synchro') : 'Hors ligne'}</span>
+              <span>{isOnline ? (pendingMutations.length > 0 ? 'Sync' : 'OK') : 'Hors ligne'}</span>
             </button>
           </div>
         </header>
 
-        {/* Subtle V3 License banner when trial or expired */}
         {(licenseInfo.status === 'trial' || licenseInfo.status === 'expired') && (
           <div
             className={`px-4 sm:px-6 lg:px-8 py-2 text-xs flex flex-wrap items-center justify-between gap-2 border-b ${
@@ -282,8 +264,8 @@ const AppShell: React.FC = () => {
               )}
               <span>
                 {licenseInfo.status === 'expired'
-                  ? `${licenseInfo.label} — Consultation locale et export PDF/CSV ouverts ; Cloud Sync suspendu.`
-                  : `${licenseInfo.label} — Toutes les fonctions Cloud et hors ligne sont actives.`}
+                  ? `${licenseInfo.label} — Données locales et exports PDF/CSV ouverts.`
+                  : `${licenseInfo.label} — Sauvegarde Cloud active.`}
               </span>
             </div>
             <button
@@ -296,7 +278,40 @@ const AppShell: React.FC = () => {
           </div>
         )}
 
-        {/* Viewport */}
+        {autoSyncPausedReason && (
+          <div className="px-4 sm:px-6 lg:px-8 py-2.5 text-xs bg-amber-50 border-b border-amber-200 text-amber-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start sm:items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="leading-snug">{autoSyncPausedReason}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {restorePoints[0] && (
+                <button
+                  type="button"
+                  onClick={() => restoreFromRestorePoint(restorePoints[0].id)}
+                  className="px-2.5 py-1 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap cursor-pointer"
+                >
+                  Annuler (restaurer)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className="px-2.5 py-1 rounded-md border border-amber-400 text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+              >
+                Comparer / Cloud
+              </button>
+              <button
+                type="button"
+                onClick={clearAutoSyncPause}
+                className="underline text-amber-800 cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        )}
+
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
           {route === 'dashboard' && (
             <DashboardView
@@ -309,6 +324,7 @@ const AppShell: React.FC = () => {
           )}
           {route === 'vehicles' && <VehiclesView />}
           {route === 'clients' && <ClientsView />}
+          {route === 'drivers' && <DriversView />}
           {route === 'reservations' && (
             <ReservationsView
               autoOpenNew={autoOpenNewRes}
@@ -329,7 +345,7 @@ const AppShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (60px) */}
+      {/* Mobile Bottom Navigation */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe">
         <div className="grid grid-cols-5 h-15">
           {([
@@ -358,9 +374,7 @@ const AppShell: React.FC = () => {
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
-              mobileMenuOpen || !bottomTabs.includes(route)
-                ? 'text-[#0D6E5E]'
-                : 'text-slate-500'
+              mobileMenuOpen || !bottomTabs.includes(route) ? 'text-[#0D6E5E]' : 'text-slate-500'
             }`}
           >
             <Menu className="w-5 h-5" />
@@ -369,7 +383,7 @@ const AppShell: React.FC = () => {
         </div>
       </nav>
 
-      {/* Mobile Categorized More Menu Drawer */}
+      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div
           className="lg:hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-end"
@@ -421,14 +435,6 @@ const AppShell: React.FC = () => {
             ))}
 
             <PWAInstallButton />
-            <button
-              type="button"
-              onClick={logout}
-              className="w-full flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-slate-200 text-sm font-medium text-slate-700 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Se déconnecter</span>
-            </button>
           </div>
         </div>
       )}

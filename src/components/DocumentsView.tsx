@@ -39,7 +39,6 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
     issueInvoiceForReservation,
     upgradeProvisionalInvoices,
     isOnline,
-    workspaceMode,
     pushToast,
   } = useApp();
 
@@ -197,12 +196,11 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
             Signature tactile contrat & facture, aperçu PDF, impression et transfert WhatsApp/Gmail avec historique client.
           </p>
         </div>
-        {provisionalInvoices.length > 0 && workspaceMode === 'firebase' && (
+        {provisionalInvoices.length > 0 && (
           <button
             type="button"
-            disabled={!isOnline}
             onClick={upgradeProvisionalInvoices}
-            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#0D6E5E] text-white text-sm font-medium hover:bg-[#095246] disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-[#0D6E5E] text-white text-sm font-medium hover:bg-[#095246] cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
             <span>Convertir {provisionalInvoices.length} fact. provisoire(s)</span>

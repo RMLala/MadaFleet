@@ -50,6 +50,7 @@ export const ReservationsView: React.FC<Props> = ({
     agency,
     vehicles,
     clients,
+    drivers,
     reservations,
     payments,
     maintenance,
@@ -89,6 +90,7 @@ export const ReservationsView: React.FC<Props> = ({
     startDate: todayISO(),
     endDate: addDaysISO(todayISO(), 2),
     withDriver: false,
+    driverId: '',
     driverName: '',
     discount: 0,
   });
@@ -117,6 +119,7 @@ export const ReservationsView: React.FC<Props> = ({
       startDate: todayISO(),
       endDate: addDaysISO(todayISO(), 2),
       withDriver: false,
+      driverId: '',
       driverName: '',
       discount: 0,
     });
@@ -190,6 +193,7 @@ export const ReservationsView: React.FC<Props> = ({
       startDate: form.startDate,
       endDate: form.endDate,
       withDriver: form.withDriver,
+      driverId: form.withDriver && form.driverId ? form.driverId : undefined,
       driverName: form.withDriver ? form.driverName.trim() : '',
       dailyRate: selectedVehicle.dailyRate,
       driverRate: selectedVehicle.driverRate,
@@ -777,15 +781,43 @@ export const ReservationsView: React.FC<Props> = ({
           </div>
 
           {form.withDriver && (
-            <label className="block space-y-1 text-xs font-medium text-slate-700">
-              <span>Nom du chauffeur affecté</span>
-              <input
-                value={form.driverName}
-                onChange={(e) => setForm({ ...form, driverName: e.target.value })}
-                className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm"
-                placeholder="ex. Tovo Rakotomalala"
-              />
-            </label>
+            <div className="space-y-3">
+              {drivers.filter((d) => d.status === 'actif').length > 0 && (
+                <label className="block space-y-1 text-xs font-medium text-slate-700">
+                  <span>Sélectionner un chauffeur enregistré</span>
+                  <select
+                    value={form.driverId}
+                    onChange={(e) => {
+                      const d = drivers.find((x) => x.id === e.target.value);
+                      setForm({
+                        ...form,
+                        driverId: e.target.value,
+                        driverName: d ? d.fullName : form.driverName,
+                      });
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="">-- Chauffeur externe / saisie libre --</option>
+                    {drivers
+                      .filter((d) => d.status === 'actif')
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.fullName} ({d.phone})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              <label className="block space-y-1 text-xs font-medium text-slate-700">
+                <span>Nom du chauffeur affecté</span>
+                <input
+                  value={form.driverName}
+                  onChange={(e) => setForm({ ...form, driverName: e.target.value })}
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-200 text-sm"
+                  placeholder="ex. Tovo Rakotomalala"
+                />
+              </label>
+            </div>
           )}
 
           <label className="block space-y-1 text-xs font-medium text-slate-700">

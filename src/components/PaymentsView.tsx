@@ -15,6 +15,7 @@ import {
 } from '../lib/format';
 import { buildPaymentReceiptPdfDoc } from '../lib/pdfGenerator';
 import type { Payment, PaymentMethod, PaymentType } from '../types';
+import { KpiCard } from './ui/KpiCard';
 import { Modal } from './ui/Modal';
 import { PdfPreviewModal } from './ui/PdfPreviewModal';
 
@@ -214,20 +215,22 @@ export const PaymentsView: React.FC = () => {
       </div>
 
       {/* Summary strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500">Revenus nets encaissés</div>
-          <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900">
-            {formatAr(totals.revenue)}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500">Cautions détenues</div>
-          <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900">
-            {formatAr(totals.depositBalance)}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:col-span-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+        <KpiCard
+          label="Revenus nets encaissés"
+          value={formatAr(totals.revenue)}
+          formula="Acomptes + soldes + frais encaissés − remboursements clients (hors cautions)."
+          valueTone="primary"
+          subtext="Hors cautions"
+        />
+        <KpiCard
+          label="Cautions détenues"
+          value={formatAr(totals.depositBalance)}
+          formula="Cautions reçues − cautions remboursées aux clients."
+          valueTone={totals.depositBalance > 0 ? 'warning' : 'default'}
+          subtext="À restituer"
+        />
+        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:col-span-2 flex flex-col justify-between">
           <div className="text-xs text-slate-500 mb-2">Répartition par mode (cliquer pour filtrer)</div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             {totals.byMethod.map((item) => (

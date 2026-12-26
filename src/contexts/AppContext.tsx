@@ -1,47 +1,54 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import {
-  Timestamp,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import {
-  BOOTSTRAP_ADMIN_EMAIL,
-  OperationType,
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  testConnection,
-} from '../lib/firebase';
 import {
   addDaysISO,
   datesOverlap,
-  evaluateV3License,
   generateId,
   getDeviceId,
   getOfficialInvoiceNumber,
-  getProvisionalInvoiceNumber,
-  inferLicenseDurationDays,
-  isValidV3LicenseKey,
   todayISO,
 } from '../lib/format';
-import { createInitialSeedData } from '../lib/seedData';
+import {
+  appforgeActivateLicense,
+  appforgeCheckStatus,
+  appforgePullSnapshot,
+  appforgePushSnapshot,
+  appforgeStartTrial,
+  evaluateAppForgeEntitlement,
+  loadEntitlement,
+  resetEntitlement,
+  type AppForgeEntitlement,
+} from '../lib/appforgeClient';
+import {
+  computeExpiryAlerts,
+  dispatchDailyExpiryNotifications,
+  type ExpiryAlert,
+} from '../lib/notifications';
+import {
+  appendRestorePoint,
+  buildCompactPayload,
+  computeBackupCounts,
+  downloadJsonBackup,
+  forgetBackupDirectory,
+  formatBackupFilename,
+  getLastDailyBackupDay,
+  getSavedBackupDirectoryName,
+  loadRestorePoints,
+  markDailyBackupDone,
+  pickBackupDirectory,
+  removeRestorePoint,
+  tryAutoWriteToBackupFolder,
+  type BackupCounts,
+  type LocalRestorePoint,
+  type MadaFleetBackupPayload,
+} from '../lib/backupService';
+import { createDefaultAgencySettings, createInitialSeedData } from '../lib/seedData';
 import {
   DEFAULT_MAINTENANCE_CATEGORIES,
   type AgencySettings,
   type AuditLog,
   type Client,
+  type Driver,
+  type DriverPayment,
   type Expense,
   type LicenseStatus,
   type MaintenanceRecord,
@@ -54,14 +61,16 @@ import {
   type WorkspaceMode,
 } from '../types';
 
-const STORAGE_KEY = 'madafleet_offline_store_v1';
-const MODE_KEY = 'madafleet_workspace_mode';
-const PROV_SEQ_KEY = 'madafleet_provisional_invoice_seq';
+const STORAGE_KEY = 'madafleet_offline_store_v2';
+const MODE_KEY = 'madafleet_workspace_mode_v2';
+const INV_SEQ_KEY = 'madafleet_invoice_seq_v2';
 
 interface LocalSnapshot {
   agency: AgencySettings;
   vehicles: Vehicle[];
   clients: Client[];
+  drivers: Driver[];
+  driverPayments: DriverPayment[];
   reservations: Reservation[];
   payments: Payment[];
   maintenance: MaintenanceRecord[];
@@ -77,121 +86,108 @@ export interface ToastItem {
   message: string;
 }
 
-interface AppContextValue {
-  authReady: boolean;
-  user: User | null;
-  profile: UserProfile | null;
-  workspaceMode: WorkspaceMode | null;
-  isAdmin: boolean;
-  isOnline: boolean;
-  browserOnline: boolean;
-  simulatedOffline: boolean;
-  setSimulatedOffline: (v: boolean) => void;
-  isSyncing: boolean;
-  hasFirestorePendingWrites: boolean;
-  lastSyncedAt: string | null;
-  deviceId: string;
-  authError: string | null;
+function createSampleDrivers(): Driver[] {
+  const now = new Date().toISOString();
+  const today = todayISO();
+  return [
+    {
+      id: 'drv_rabe',
+      fullName: 'Jean-Baptiste Rabe',
+      phone: '+261 34 11 223 44',
+      licenseNumber: 'B-101-88412',
+      licenseExpiry: addDaysISO(today, 22),
+      dailyPrimeRate: 30000,
+      status: 'actif',
+      notes: 'Spécialiste RN7 et circuits touristiques Sud.',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'drv_rakoto',
+      fullName: 'Hery Rakotoarisoa',
+      phone: '+261 33 55 901 22',
+      licenseNumber: 'D-101-44290',
+      licenseExpiry: addDaysISO(today, 280),
+      dailyPrimeRate: 35000,
+      status: 'actif',
+      notes: 'Permis transport en commun (Sprinter 14 places).',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'drv_andry',
+      fullName: 'Andry Randrianarivo',
+      phone: '+261 32 77 410 88',
+      licenseNumber: 'B-101-73915',
+      licenseExpiry: addDaysISO(today, 190),
+      dailyPrimeRate: 25000,
+      status: 'actif',
+      notes: 'Transferts Ivato VIP et missions corporate.',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
 
-  agency: AgencySettings;
-  vehicles: Vehicle[];
-  clients: Client[];
-  reservations: Reservation[];
-  payments: Payment[];
-  maintenance: MaintenanceRecord[];
-  expenses: Expense[];
-  auditLogs: AuditLog[];
-  staffList: UserProfile[];
-  pendingMutations: PendingMutation[];
-  conflicts: Array<{ a: Reservation; b: Reservation }>;
-  provisionalInvoices: Reservation[];
-
-  toasts: ToastItem[];
-  pushToast: (message: string, type?: ToastItem['type']) => void;
-  dismissToast: (id: string) => void;
-
-  signInWithGoogle: () => Promise<void>;
-  enterLocalMode: () => void;
-  logout: () => Promise<void>;
-  seedSampleData: () => Promise<void>;
-  syncNow: () => Promise<void>;
-  migrateLocalToFirebase: () => Promise<void>;
-
-  saveVehicle: (v: Omit<Vehicle, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> & Partial<Pick<Vehicle, 'createdBy' | 'createdAt' | 'version'>>) => Promise<void>;
-  deleteVehicle: (id: string) => Promise<void>;
-  saveClient: (c: Omit<Client, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> & Partial<Pick<Client, 'createdBy' | 'createdAt' | 'version'>>) => Promise<void>;
-  deleteClient: (id: string) => Promise<void>;
-  saveReservation: (r: Omit<Reservation, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt' | 'deviceId' | 'clientMutationId'> & Partial<Pick<Reservation, 'createdBy' | 'createdAt' | 'version' | 'deviceId' | 'clientMutationId'>>) => Promise<void>;
-  deleteReservation: (id: string) => Promise<void>;
-  addPayment: (p: Omit<Payment, 'createdBy' | 'createdAt' | 'clientMutationId'>) => Promise<void>;
-  deletePayment: (id: string) => Promise<void>;
-  saveMaintenance: (m: Omit<MaintenanceRecord, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> & Partial<Pick<MaintenanceRecord, 'createdBy' | 'createdAt'>>) => Promise<void>;
-  deleteMaintenance: (id: string) => Promise<void>;
-  addExpense: (e: Omit<Expense, 'createdBy' | 'createdAt'>) => Promise<void>;
-  deleteExpense: (id: string) => Promise<void>;
-  saveAgencySettings: (s: AgencySettings) => Promise<void>;
-  updateStaffRole: (uid: string, role: UserRole, active: boolean) => Promise<void>;
-
-  issueInvoiceForReservation: (reservationId: string) => Promise<string>;
-  upgradeProvisionalInvoices: () => Promise<number>;
-  resolveReservationConflict: (keepId: string, cancelId: string, note?: string) => Promise<void>;
-  markConflictResolved: (id: string, note: string) => Promise<void>;
-
-  licenseInfo: {
-    status: LicenseStatus;
-    daysLeft: number | null;
-    cloudUnlocked: boolean;
-    writesAllowed: boolean;
-    label: string;
+function createEmptyStore(deviceId: string): LocalSnapshot {
+  const baseAgency = createDefaultAgencySettings('local');
+  return {
+    agency: baseAgency,
+    vehicles: [],
+    clients: [],
+    drivers: [],
+    driverPayments: [],
+    reservations: [],
+    payments: [],
+    maintenance: [],
+    expenses: [],
+    auditLogs: [
+      {
+        id: generateId('log'),
+        action: 'BASE_VIERGE',
+        entityType: 'systeme',
+        entityId: 'local',
+        message: 'Données d’exemple effacées : base vierge prête pour la saisie réelle.',
+        deviceId,
+        actorUid: 'local',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    pendingMutations: [],
+    lastSyncedAt: null,
   };
-  activateTrial7Days: () => Promise<void>;
-  activateLicenseKey: (key: string) => Promise<{ ok: boolean; message: string }>;
-  deactivateLicense: () => Promise<void>;
-  updateMaintenanceCategories: (categories: string[]) => Promise<void>;
-}
-
-const AppContext = createContext<AppContextValue | null>(null);
-
-function tsToIso(val: unknown): string {
-  if (!val) return new Date().toISOString();
-  if (typeof val === 'string') return val;
-  if (val instanceof Timestamp) return val.toDate().toISOString();
-  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
-    return (val as { toDate: () => Date }).toDate().toISOString();
-  }
-  return new Date().toISOString();
-}
-
-function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) out[k] = v;
-  }
-  return out;
 }
 
 function loadLocalSnapshot(): LocalSnapshot {
+  const deviceId = getDeviceId();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) || localStorage.getItem('madafleet_offline_store_v1');
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalSnapshot>;
       if (parsed && parsed.agency && Array.isArray(parsed.vehicles)) {
         const mergedAgency: AgencySettings = {
+          ...createDefaultAgencySettings('local'),
           ...parsed.agency,
-          tvaEnabled: parsed.agency.tvaEnabled ?? true,
+          tvaEnabled: parsed.agency.tvaEnabled ?? false,
           tvaRate: typeof parsed.agency.tvaRate === 'number' ? parsed.agency.tvaRate : 20,
+          alertLeadDays: typeof parsed.agency.alertLeadDays === 'number' ? parsed.agency.alertLeadDays : 30,
+          notificationsEnabled: parsed.agency.notificationsEnabled ?? true,
+          autoLocalBackupEnabled: parsed.agency.autoLocalBackupEnabled ?? true,
           maintenanceCategories:
             Array.isArray(parsed.agency.maintenanceCategories) && parsed.agency.maintenanceCategories.length > 0
               ? parsed.agency.maintenanceCategories
-              : DEFAULT_MAINTENANCE_CATEGORIES,
+              : [...DEFAULT_MAINTENANCE_CATEGORIES],
           v3LicenseEnabled: parsed.agency.v3LicenseEnabled ?? true,
           v3LicensePlan: parsed.agency.v3LicensePlan || 'none',
-          v3CloudSyncEnabled: parsed.agency.v3CloudSyncEnabled ?? true,
+          v3CloudSyncEnabled: parsed.agency.v3CloudSyncEnabled ?? false,
         };
         return {
           agency: mergedAgency,
           vehicles: parsed.vehicles || [],
           clients: parsed.clients || [],
+          drivers: parsed.drivers || (parsed.vehicles.length > 0 ? createSampleDrivers() : []),
+          driverPayments: parsed.driverPayments || [],
           reservations: parsed.reservations || [],
           payments: parsed.payments || [],
           maintenance: (parsed.maintenance || []).map((m) => ({ ...m, paid: m.paid ?? true })),
@@ -205,15 +201,17 @@ function loadLocalSnapshot(): LocalSnapshot {
   } catch {
     // ignore corrupt cache
   }
-  const seed = createInitialSeedData('local', getDeviceId());
+  const seed = createInitialSeedData('local', deviceId);
   return {
     agency: seed.agency,
     vehicles: seed.vehicles,
     clients: seed.clients,
+    drivers: createSampleDrivers(),
+    driverPayments: [],
     reservations: seed.reservations,
     payments: seed.payments,
-    maintenance: seed.maintenance,
-    expenses: seed.expenses,
+    maintenance: seed.maintenance.map((m) => ({ ...m, paid: true })),
+    expenses: seed.expenses.map((e) => ({ ...e, paid: true })),
     auditLogs: [
       {
         id: generateId('log'),
@@ -221,7 +219,7 @@ function loadLocalSnapshot(): LocalSnapshot {
         entityType: 'systeme',
         entityId: 'local',
         message: 'Données de démonstration Madagascar prêtes en mode hors ligne.',
-        deviceId: getDeviceId(),
+        deviceId,
         actorUid: 'local',
         createdAt: new Date().toISOString(),
       },
@@ -231,33 +229,153 @@ function loadLocalSnapshot(): LocalSnapshot {
   };
 }
 
-function nextProvisionalSeq(): number {
+function nextInvoiceSeq(): number {
   try {
-    const current = Number(localStorage.getItem(PROV_SEQ_KEY) || '0') + 1;
-    localStorage.setItem(PROV_SEQ_KEY, String(current));
-    return current;
+    const next = Number(localStorage.getItem(INV_SEQ_KEY) || '0') + 1;
+    localStorage.setItem(INV_SEQ_KEY, String(next));
+    return next;
   } catch {
-    return Math.floor(Date.now() % 900) + 100;
+    return Math.floor(Date.now() % 9000) + 1;
   }
 }
+
+interface AppContextValue {
+  authReady: boolean;
+  workspaceMode: WorkspaceMode | null;
+  isAdmin: boolean;
+  isOnline: boolean;
+  browserOnline: boolean;
+  simulatedOffline: boolean;
+  setSimulatedOffline: (v: boolean) => void;
+  isSyncing: boolean;
+  lastSyncedAt: string | null;
+  deviceId: string;
+  userDisplayName: string;
+  staffList: UserProfile[];
+
+  agency: AgencySettings;
+  vehicles: Vehicle[];
+  clients: Client[];
+  drivers: Driver[];
+  driverPayments: DriverPayment[];
+  reservations: Reservation[];
+  payments: Payment[];
+  maintenance: MaintenanceRecord[];
+  expenses: Expense[];
+  auditLogs: AuditLog[];
+  pendingMutations: PendingMutation[];
+  conflicts: Array<{ a: Reservation; b: Reservation }>;
+  provisionalInvoices: Reservation[];
+  expiryAlerts: ExpiryAlert[];
+
+  toasts: ToastItem[];
+  pushToast: (message: string, type?: ToastItem['type']) => void;
+  dismissToast: (id: string) => void;
+
+  enterLocalMode: () => void;
+  enterCloudMode: () => void;
+  logout: () => void;
+  seedSampleData: () => Promise<void>;
+  clearDemoData: () => Promise<void>;
+  syncNow: () => Promise<void>;
+
+  saveVehicle: (
+    v: Omit<Vehicle, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> &
+      Partial<Pick<Vehicle, 'createdBy' | 'createdAt' | 'version'>>
+  ) => Promise<void>;
+  deleteVehicle: (id: string) => Promise<void>;
+  saveClient: (
+    c: Omit<Client, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> &
+      Partial<Pick<Client, 'createdBy' | 'createdAt' | 'version'>>
+  ) => Promise<void>;
+  deleteClient: (id: string) => Promise<void>;
+  saveDriver: (d: Omit<Driver, 'createdAt' | 'updatedAt'> & Partial<Pick<Driver, 'createdAt'>>) => Promise<void>;
+  deleteDriver: (id: string) => Promise<void>;
+  addDriverPayment: (p: Omit<DriverPayment, 'createdAt'>, recordAsExpense?: boolean) => Promise<void>;
+  deleteDriverPayment: (id: string) => Promise<void>;
+  saveReservation: (
+    r: Omit<
+      Reservation,
+      'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt' | 'deviceId' | 'clientMutationId'
+    > &
+      Partial<Pick<Reservation, 'createdBy' | 'createdAt' | 'version' | 'deviceId' | 'clientMutationId'>>
+  ) => Promise<void>;
+  deleteReservation: (id: string) => Promise<void>;
+  addPayment: (p: Omit<Payment, 'createdBy' | 'createdAt' | 'clientMutationId'>) => Promise<void>;
+  deletePayment: (id: string) => Promise<void>;
+  saveMaintenance: (
+    m: Omit<MaintenanceRecord, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> &
+      Partial<Pick<MaintenanceRecord, 'createdBy' | 'createdAt'>>
+  ) => Promise<void>;
+  deleteMaintenance: (id: string) => Promise<void>;
+  addExpense: (e: Omit<Expense, 'createdBy' | 'createdAt'>) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
+  saveAgencySettings: (s: AgencySettings) => Promise<void>;
+  updateStaffRole: (uid: string, role: UserRole, active: boolean) => Promise<void>;
+
+  issueInvoiceForReservation: (reservationId: string) => Promise<string>;
+  upgradeProvisionalInvoices: () => Promise<number>;
+  resolveReservationConflict: (keepId: string, cancelId: string, note?: string) => Promise<void>;
+  markConflictResolved: (id: string, note: string) => Promise<void>;
+
+  appforgeEntitlement: AppForgeEntitlement;
+  appforgeBusy: boolean;
+  verifyAppForgeStatus: () => Promise<{ ok: boolean; message: string }>;
+  compareLocalWithCloud: () => Promise<{
+    ok: boolean;
+    message?: string;
+    exists: boolean;
+    revision: number;
+    updatedAt?: string;
+    localCounts: BackupCounts;
+    cloudCounts: BackupCounts | null;
+    cloudSnapshot: Partial<LocalSnapshot> | null;
+    hasPotentialLoss: boolean;
+  }>;
+  pushAppForgeSnapshot: (opts?: { force?: boolean }) => Promise<{ ok: boolean; message: string }>;
+  pullAppForgeSnapshot: (prefetchedSnapshot?: Partial<LocalSnapshot> | null) => Promise<{ ok: boolean; message: string }>;
+
+  autoSyncPausedReason: string | null;
+  clearAutoSyncPause: () => void;
+  restorePoints: LocalRestorePoint[];
+  backupFolderName: string | null;
+  lastLocalBackupAt: string | null;
+  createManualLocalBackup: (downloadToo?: boolean) => Promise<{ ok: boolean; message: string }>;
+  restoreFromRestorePoint: (id: string) => Promise<void>;
+  deleteRestorePoint: (id: string) => void;
+  downloadRestorePoint: (id: string) => void;
+  importJsonBackup: (payload: MadaFleetBackupPayload) => Promise<void>;
+  chooseBackupFolder: () => Promise<{ ok: boolean; message: string }>;
+  disconnectBackupFolder: () => Promise<void>;
+
+  licenseInfo: {
+    status: LicenseStatus;
+    daysLeft: number | null;
+    cloudUnlocked: boolean;
+    writesAllowed: boolean;
+    label: string;
+  };
+  activateTrial7Days: () => Promise<{ ok: boolean; message: string }>;
+  activateLicenseKey: (key: string) => Promise<{ ok: boolean; message: string }>;
+  deactivateLicense: () => Promise<void>;
+  updateMaintenanceCategories: (categories: string[]) => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const deviceId = useMemo(() => getDeviceId(), []);
   const initialSnap = useMemo(() => loadLocalSnapshot(), []);
 
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode | null>(() => {
     try {
       const m = localStorage.getItem(MODE_KEY);
-      if (m === 'local' || m === 'firebase') return m;
+      if (m === 'local' || m === 'cloudflare') return m;
     } catch {
       // ignore
     }
-    return null;
+    return 'local';
   });
-  const [authError, setAuthError] = useState<string | null>(null);
 
   const [browserOnline, setBrowserOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -266,40 +384,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isOnline = browserOnline && !simulatedOffline;
 
   const [isSyncing, setIsSyncing] = useState(false);
-  const [hasFirestorePendingWrites, setHasFirestorePendingWrites] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialSnap.lastSyncedAt);
+  const [appforgeEntitlement, setAppforgeEntitlement] = useState<AppForgeEntitlement>(() => loadEntitlement());
+  const [appforgeBusy, setAppforgeBusy] = useState(false);
 
   const [agency, setAgency] = useState<AgencySettings>(initialSnap.agency);
   const [vehicles, setVehicles] = useState<Vehicle[]>(initialSnap.vehicles);
   const [clients, setClients] = useState<Client[]>(initialSnap.clients);
+  const [drivers, setDrivers] = useState<Driver[]>(initialSnap.drivers);
+  const [driverPayments, setDriverPayments] = useState<DriverPayment[]>(initialSnap.driverPayments);
   const [reservations, setReservations] = useState<Reservation[]>(initialSnap.reservations);
   const [payments, setPayments] = useState<Payment[]>(initialSnap.payments);
   const [maintenance, setMaintenance] = useState<MaintenanceRecord[]>(initialSnap.maintenance);
   const [expenses, setExpenses] = useState<Expense[]>(initialSnap.expenses);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(initialSnap.auditLogs);
-  const [staffList, setStaffList] = useState<UserProfile[]>([]);
   const [pendingMutations, setPendingMutations] = useState<PendingMutation[]>(initialSnap.pendingMutations);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [autoSyncPausedReason, setAutoSyncPausedReason] = useState<string | null>(null);
+  const [restorePoints, setRestorePoints] = useState<LocalRestorePoint[]>(() => loadRestorePoints());
+  const [backupFolderName, setBackupFolderName] = useState<string | null>(null);
+  const [lastLocalBackupAt, setLastLocalBackupAt] = useState<string | null>(() => {
+    const pts = loadRestorePoints();
+    return pts[0]?.createdAt || null;
+  });
+  const dirtyRef = useRef(false);
+  const lastKnownCloudCountRef = useRef<number | null>(null);
+  const dailyBackupRanRef = useRef(false);
 
-  const pushToast = useCallback((message: string, type: ToastItem['type'] = 'success') => {
+  const pushToast = useCallback((message: string, type: ToastItem['type'] = 'info') => {
     const id = generateId('toast');
     setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
-    window.setTimeout(() => {
+    setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
+    }, 4500);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Persist local snapshot automatically
+  // Network listeners
+  useEffect(() => {
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Persist local snapshot immediately on every change (offline-first source of truth)
   useEffect(() => {
     try {
       const snap: LocalSnapshot = {
         agency,
         vehicles,
         clients,
+        drivers,
+        driverPayments,
         reservations,
         payments,
         maintenance,
@@ -310,267 +454,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
     } catch {
-      // ignore storage quota overflow
+      // ignore quota warnings
     }
-  }, [agency, vehicles, clients, reservations, payments, maintenance, expenses, auditLogs, pendingMutations, lastSyncedAt]);
+  }, [
+    agency,
+    vehicles,
+    clients,
+    drivers,
+    driverPayments,
+    reservations,
+    payments,
+    maintenance,
+    expenses,
+    auditLogs,
+    pendingMutations,
+    lastSyncedAt,
+  ]);
 
-  // Network listeners
+  const licenseInfo = useMemo(
+    () => evaluateAppForgeEntitlement(appforgeEntitlement, agency.v3LicenseEnabled),
+    [appforgeEntitlement, agency.v3LicenseEnabled]
+  );
+
+  // Automatic online license check against Cloudflare Worker
   useEffect(() => {
-    const onUp = () => setBrowserOnline(true);
-    const onDown = () => setBrowserOnline(false);
-    window.addEventListener('online', onUp);
-    window.addEventListener('offline', onDown);
-    return () => {
-      window.removeEventListener('online', onUp);
-      window.removeEventListener('offline', onDown);
-    };
-  }, []);
-
-  // Startup connection test (per Firebase guidelines)
-  useEffect(() => {
-    testConnection().catch(() => {});
-  }, []);
-
-  // Ensure staff profile exists after Google sign-in
-  const ensureUserProfile = useCallback(async (firebaseUser: User) => {
-    const ref = doc(db, 'users', firebaseUser.uid);
-    const isBootstrap =
-      firebaseUser.emailVerified && firebaseUser.email === BOOTSTRAP_ADMIN_EMAIL;
-    try {
-      const snap = await getDoc(ref);
-      if (snap.exists()) {
-        const d = snap.data();
-        const existingProfile: UserProfile = {
-          uid: String(d.uid),
-          email: String(d.email),
-          displayName: String(d.displayName || firebaseUser.displayName || firebaseUser.email || 'Utilisateur'),
-          role: isBootstrap ? 'gerant' : (d.role as UserRole) || 'agent',
-          active: isBootstrap ? true : Boolean(d.active),
-          deviceId: String(d.deviceId || deviceId),
-          createdAt: tsToIso(d.createdAt),
-          updatedAt: tsToIso(d.updatedAt),
-        };
-        setProfile(existingProfile);
-        return existingProfile;
+    if (!isOnline || !agency.v3LicenseEnabled || !appforgeEntitlement.licenseToken) return;
+    let cancelled = false;
+    appforgeCheckStatus().then((res) => {
+      if (cancelled) return;
+      setAppforgeEntitlement(res.entitlement);
+      if (res.state === 'expired' || res.state === 'revoked') {
+        pushToast(res.message, 'warning');
       }
-
-      const newProfile = {
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || '',
-        displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Utilisateur',
-        role: (isBootstrap ? 'gerant' : 'agent') as UserRole,
-        active: isBootstrap,
-        deviceId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(ref, newProfile);
-      const created: UserProfile = {
-        uid: newProfile.uid,
-        email: newProfile.email,
-        displayName: newProfile.displayName,
-        role: newProfile.role,
-        active: newProfile.active,
-        deviceId,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      setProfile(created);
-      return created;
-    } catch (error) {
-      console.warn('Profil Firestore indisponible hors ligne :', error);
-      // Offline fallback profile for bootstrap admin
-      if (isBootstrap) {
-        const fallback: UserProfile = {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          displayName: firebaseUser.displayName || 'Gérant',
-          role: 'gerant',
-          active: true,
-          deviceId,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        setProfile(fallback);
-        return fallback;
-      }
-      setAuthError('Impossible de vérifier votre profil hors ligne. Réessayez avec une connexion.');
-      return null;
-    }
-  }, [deviceId]);
-
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
-      if (u) {
-        setWorkspaceMode('firebase');
-        try {
-          localStorage.setItem(MODE_KEY, 'firebase');
-        } catch {
-          // ignore
-        }
-        await ensureUserProfile(u);
-      } else {
-        setProfile(null);
-      }
-      setAuthReady(true);
     });
-    return unsub;
-  }, [ensureUserProfile]);
-
-  const isAdmin = useMemo(() => {
-    if (workspaceMode === 'local') return true;
-    if (!user) return false;
-    return (
-      (user.emailVerified && user.email === BOOTSTRAP_ADMIN_EMAIL) ||
-      (profile?.role === 'gerant' && profile?.active === true)
-    );
-  }, [workspaceMode, user, profile]);
-
-  const licenseInfo = useMemo(() => evaluateV3License(agency), [agency]);
-
-  const cloudActive =
-    workspaceMode === 'firebase' &&
-    Boolean(authReady && user && profile?.active && agency.v3CloudSyncEnabled && licenseInfo.cloudUnlocked);
-
-  const actorUid = user?.uid || 'local';
-
-  // Firestore real-time listeners (strictly gated on authReady && active staff)
-  useEffect(() => {
-    if (!cloudActive || !user) return;
-    const unsubs: Array<() => void> = [];
-    const pendingFlags = new Map<string, boolean>();
-    const updatePending = (key: string, val: boolean) => {
-      pendingFlags.set(key, val);
-      setHasFirestorePendingWrites(Array.from(pendingFlags.values()).some(Boolean));
-    };
-
-    // Agency settings
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'agencies', 'main'),
-        { includeMetadataChanges: true },
-        (snap) => {
-          updatePending('agencies', snap.metadata.hasPendingWrites);
-          if (snap.exists()) {
-            const d = snap.data();
-            setAgency({
-              ...(d as AgencySettings),
-              tvaEnabled: d.tvaEnabled ?? true,
-              tvaRate: typeof d.tvaRate === 'number' ? d.tvaRate : 20,
-              maintenanceCategories:
-                Array.isArray(d.maintenanceCategories) && d.maintenanceCategories.length > 0
-                  ? (d.maintenanceCategories as string[])
-                  : DEFAULT_MAINTENANCE_CATEGORIES,
-              v3LicenseEnabled: d.v3LicenseEnabled ?? true,
-              v3LicensePlan: (d.v3LicensePlan as AgencySettings['v3LicensePlan']) || 'none',
-              updatedAt: tsToIso(d.updatedAt),
-            });
-          }
-          if (!snap.metadata.fromCache) setLastSyncedAt(new Date().toISOString());
-        },
-        (err) => {
-          console.warn('Lecture agency:', err.message);
-        }
-      )
-    );
-
-    const bindCollection = <T extends { id: string }>(
-      colName: string,
-      maxDocs: number,
-      setter: React.Dispatch<React.SetStateAction<T[]>>,
-      mapFn: (id: string, d: Record<string, unknown>) => T
-    ) => {
-      const q = query(collection(db, colName), limit(maxDocs));
-      unsubs.push(
-        onSnapshot(
-          q,
-          { includeMetadataChanges: true },
-          (snap) => {
-            updatePending(colName, snap.metadata.hasPendingWrites);
-            const items = snap.docs.map((docSnap) => mapFn(docSnap.id, docSnap.data() as Record<string, unknown>));
-            setter(items);
-            if (!snap.metadata.fromCache) setLastSyncedAt(new Date().toISOString());
-          },
-          (err) => {
-            handleFirestoreError(err, OperationType.LIST, colName);
-          }
-        )
-      );
-    };
-
-    bindCollection<Vehicle>('vehicles', 120, setVehicles, (id, d) => ({
-      ...(d as unknown as Vehicle),
-      id,
-      createdAt: tsToIso(d.createdAt),
-      updatedAt: tsToIso(d.updatedAt),
-    }));
-    bindCollection<Client>('clients', 250, setClients, (id, d) => ({
-      ...(d as unknown as Client),
-      id,
-      createdAt: tsToIso(d.createdAt),
-      updatedAt: tsToIso(d.updatedAt),
-    }));
-    bindCollection<Reservation>('reservations', 300, setReservations, (id, d) => ({
-      ...(d as unknown as Reservation),
-      id,
-      createdAt: tsToIso(d.createdAt),
-      updatedAt: tsToIso(d.updatedAt),
-    }));
-    bindCollection<Payment>('payments', 400, setPayments, (id, d) => ({
-      ...(d as unknown as Payment),
-      id,
-      createdAt: tsToIso(d.createdAt),
-    }));
-    bindCollection<MaintenanceRecord>('maintenance', 200, setMaintenance, (id, d) => ({
-      ...(d as unknown as MaintenanceRecord),
-      id,
-      createdAt: tsToIso(d.createdAt),
-      updatedAt: tsToIso(d.updatedAt),
-    }));
-    bindCollection<Expense>('expenses', 250, setExpenses, (id, d) => ({
-      ...(d as unknown as Expense),
-      id,
-      createdAt: tsToIso(d.createdAt),
-    }));
-    bindCollection<AuditLog>('auditLogs', 100, setAuditLogs, (id, d) => ({
-      ...(d as unknown as AuditLog),
-      id,
-      createdAt: tsToIso(d.createdAt),
-    }));
-
-    if (isAdmin) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'users'), limit(50)),
-          (snap) => {
-            setStaffList(
-              snap.docs.map((docSnap) => {
-                const d = docSnap.data();
-                return {
-                  uid: String(d.uid),
-                  email: String(d.email),
-                  displayName: String(d.displayName),
-                  role: (d.role as UserRole) || 'agent',
-                  active: Boolean(d.active),
-                  deviceId: String(d.deviceId || ''),
-                  createdAt: tsToIso(d.createdAt),
-                  updatedAt: tsToIso(d.updatedAt),
-                };
-              })
-            );
-          },
-          (err) => console.warn('Lecture users:', err.message)
-        )
-      );
-    }
-
     return () => {
-      unsubs.forEach((u) => u());
+      cancelled = true;
     };
-  }, [cloudActive, user, isAdmin]);
+  }, [isOnline, agency.v3LicenseEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Append local audit log helper
+  // Expiry alerts & automatic daily browser/PWA push notifications
+  const expiryAlerts = useMemo(
+    () => computeExpiryAlerts(vehicles, drivers, agency.alertLeadDays ?? 30),
+    [vehicles, drivers, agency.alertLeadDays]
+  );
+
+  useEffect(() => {
+    if (!agency.notificationsEnabled || expiryAlerts.length === 0) return;
+    dispatchDailyExpiryNotifications(expiryAlerts, true);
+  }, [agency.notificationsEnabled, expiryAlerts]);
+
+  // Load saved Download/backup directory name from IndexedDB on mount
+  useEffect(() => {
+    getSavedBackupDirectoryName().then((name) => {
+      if (name) setBackupFolderName(name);
+    });
+  }, []);
+
+  const getCurrentBackupData = useCallback(
+    () => ({
+      agency,
+      vehicles,
+      clients,
+      drivers,
+      driverPayments,
+      reservations,
+      payments,
+      maintenance,
+      expenses,
+      auditLogs,
+    }),
+    [agency, vehicles, clients, drivers, driverPayments, reservations, payments, maintenance, expenses, auditLogs]
+  );
+
+  const captureSafetyRestorePoint = useCallback(
+    (reason: string, alsoAutoWriteFolder = false) => {
+      const data = getCurrentBackupData();
+      const nextPoints = appendRestorePoint(data, reason);
+      setRestorePoints(nextPoints);
+      setLastLocalBackupAt(nextPoints[0]?.createdAt || new Date().toISOString());
+      if (alsoAutoWriteFolder) {
+        const payload = buildCompactPayload(data, reason, true);
+        tryAutoWriteToBackupFolder(payload).catch(() => {
+          // silent fallback: internal restore point is already saved
+        });
+      }
+    },
+    [getCurrentBackupData]
+  );
+
+  // Automatic daily local backup (internal restore point + Download/backup if linked or Android APK)
+  useEffect(() => {
+    if (dailyBackupRanRef.current) return;
+    if (!(agency.autoLocalBackupEnabled ?? true)) return;
+    const today = todayISO();
+    const counts = computeBackupCounts(getCurrentBackupData());
+    if (counts.total === 0) return;
+    dailyBackupRanRef.current = true;
+    if (getLastDailyBackupDay() === today) return;
+
+    const reason = `Sauvegarde auto quotidienne (${today})`;
+    const data = getCurrentBackupData();
+    const nextPoints = appendRestorePoint(data, reason);
+    setRestorePoints(nextPoints);
+    setLastLocalBackupAt(nextPoints[0]?.createdAt || new Date().toISOString());
+    markDailyBackupDone(today);
+
+    const payload = buildCompactPayload(data, reason, true);
+    tryAutoWriteToBackupFolder(payload, formatBackupFilename('madafleet-auto')).then((res) => {
+      if (res.written && res.locationLabel) {
+        pushToast(`Sauvegarde auto enregistrée : ${res.locationLabel}`, 'info');
+      }
+    });
+  }, [agency.autoLocalBackupEnabled, getCurrentBackupData, pushToast]);
+
   const appendLog = useCallback(
     async (action: string, entityType: string, entityId: string, message: string) => {
       const log: AuditLog = {
@@ -578,120 +574,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         action,
         entityType,
         entityId,
-        message: message.slice(0, 500),
+        message,
         deviceId,
-        actorUid,
+        actorUid: 'local',
         createdAt: new Date().toISOString(),
       };
-      setAuditLogs((prev) => [log, ...prev].slice(0, 120));
-      if (cloudActive && user) {
-        try {
-          await setDoc(doc(db, 'auditLogs', log.id), {
-            ...log,
-            createdAt: serverTimestamp(),
-          });
-        } catch {
-          // non-blocking audit log write
-        }
-      }
+      setAuditLogs((prev) => [log, ...prev.slice(0, 99)]);
     },
-    [deviceId, actorUid, cloudActive, user]
+    [deviceId]
   );
 
-  // Queue mutation for offline retry transparency
-  const queueMutation = useCallback((m: Omit<PendingMutation, 'id' | 'attempts' | 'createdAt'>) => {
-    setPendingMutations((prev) => {
-      const filtered = prev.filter((item) => !(item.collection === m.collection && item.docId === m.docId));
-      return [
-        ...filtered,
-        {
-          ...m,
-          id: generateId('q'),
-          attempts: 0,
-          createdAt: new Date().toISOString(),
-        },
-      ];
-    });
-  }, []);
-
-  // Flush pending mutations when online
-  const syncNow = useCallback(async () => {
-    if (!cloudActive || !user || !isOnline) {
-      pushToast('Synchronisation en attente : reconnectez-vous pour synchroniser.', 'warning');
-      return;
-    }
-    setIsSyncing(true);
-    try {
-      const queue = [...pendingMutations];
-      const remaining: PendingMutation[] = [];
-      for (const item of queue) {
-        try {
-          const ref = doc(db, item.collection, item.docId);
-          if (item.op === 'delete') {
-            await deleteDoc(ref);
-          } else if (item.payload) {
-            const existingSnap = await getDoc(ref);
-            const clean = stripUndefined(item.payload);
-            if (existingSnap.exists()) {
-              const { createdAt: _c, createdBy: _cb, ...rest } = clean;
-              if (item.collection === 'payments' || item.collection === 'expenses') {
-                await updateDoc(ref, rest);
-              } else {
-                await updateDoc(ref, { ...rest, updatedAt: serverTimestamp() });
-              }
-            } else {
-              await setDoc(ref, {
-                ...clean,
-                createdAt: serverTimestamp(),
-                ...(item.collection !== 'payments' && item.collection !== 'expenses' && item.collection !== 'auditLogs'
-                  ? { updatedAt: serverTimestamp() }
-                  : {}),
-              });
-            }
-          }
-        } catch (err) {
-          remaining.push({
-            ...item,
-            attempts: item.attempts + 1,
-            lastError: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      setPendingMutations(remaining);
-      setLastSyncedAt(new Date().toISOString());
-      if (queue.length > 0 && remaining.length === 0) {
-        pushToast(`${queue.length} opération(s) hors ligne synchronisée(s).`, 'success');
-      } else if (remaining.length > 0) {
-        pushToast(`${remaining.length} opération(s) encore en attente de droits ou de réseau.`, 'warning');
-      } else {
-        pushToast('Toutes les données sont synchronisées.', 'success');
-      }
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [cloudActive, user, isOnline, pendingMutations, pushToast]);
-
-  // Auto-flush queue when coming back online
-  const prevOnlineRef = useRef(isOnline);
-  useEffect(() => {
-    if (!prevOnlineRef.current && isOnline && cloudActive && pendingMutations.length > 0) {
-      syncNow();
-    }
-    prevOnlineRef.current = isOnline;
-  }, [isOnline, cloudActive, pendingMutations.length, syncNow]);
-
-  // Conflict detection (double booking on same vehicle across overlapping dates)
   const conflicts = useMemo(() => {
-    const active = reservations.filter(
-      (r) => !r.archived && r.status !== 'annulee' && r.status !== 'terminee' && r.conflictStatus !== 'resolu'
-    );
+    const active = reservations.filter((r) => !r.archived && r.status !== 'annulee' && r.status !== 'terminee');
     const pairs: Array<{ a: Reservation; b: Reservation }> = [];
     for (let i = 0; i < active.length; i++) {
       for (let j = i + 1; j < active.length; j++) {
-        const a = active[i];
-        const b = active[j];
-        if (a.vehicleId === b.vehicleId && datesOverlap(a.startDate, a.endDate, b.startDate, b.endDate)) {
-          pairs.push({ a, b });
+        if (
+          active[i].vehicleId === active[j].vehicleId &&
+          datesOverlap(active[i].startDate, active[i].endDate, active[j].startDate, active[j].endDate)
+        ) {
+          pairs.push({ a: active[i], b: active[j] });
         }
       }
     }
@@ -699,21 +601,409 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [reservations]);
 
   const provisionalInvoices = useMemo(
-    () => reservations.filter((r) => r.invoiceStatus === 'provisoire' && !r.archived),
+    () => reservations.filter((r) => r.invoiceStatus === 'provisoire'),
     [reservations]
   );
 
-  // Auth actions
-  const signInWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      pushToast('Connexion réussie. Synchronisation cloud activée.', 'success');
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Erreur de connexion Google';
-      setAuthError(msg);
-      pushToast('Connexion annulée ou impossible.', 'error');
+  const markDirty = useCallback(() => {
+    dirtyRef.current = true;
+    setPendingMutations((prev) => {
+      if (prev.length >= 1) return prev;
+      return [
+        {
+          id: generateId('mut'),
+          collection: 'agencies',
+          docId: 'main',
+          op: 'set',
+          createdAt: new Date().toISOString(),
+          attempts: 0,
+        },
+      ];
+    });
+  }, []);
+
+  const compareLocalWithCloud = useCallback(async () => {
+    const localCounts = computeBackupCounts({
+      vehicles,
+      clients,
+      drivers,
+      driverPayments,
+      reservations,
+      payments,
+      maintenance,
+      expenses,
+    });
+    if (!isOnline) {
+      return {
+        ok: false,
+        message: 'Hors ligne : impossible de contacter le Cloud pour comparer.',
+        exists: false,
+        revision: 0,
+        localCounts,
+        cloudCounts: null,
+        cloudSnapshot: null,
+        hasPotentialLoss: false,
+      };
     }
+    if (!appforgeEntitlement.licenseToken) {
+      return {
+        ok: false,
+        message: 'Activez votre essai 7 jours ou une clé de licence pour comparer avec le Cloud.',
+        exists: false,
+        revision: 0,
+        localCounts,
+        cloudCounts: null,
+        cloudSnapshot: null,
+        hasPotentialLoss: false,
+      };
+    }
+    setAppforgeBusy(true);
+    try {
+      const res = await appforgePullSnapshot<Partial<LocalSnapshot>>('madafleet');
+      setAppforgeEntitlement(res.entitlement);
+      if (!res.snapshot) {
+        lastKnownCloudCountRef.current = 0;
+        return {
+          ok: true,
+          exists: false,
+          revision: res.revision,
+          updatedAt: res.updatedAt,
+          localCounts,
+          cloudCounts: null,
+          cloudSnapshot: null,
+          hasPotentialLoss: false,
+        };
+      }
+      const cloudCounts = computeBackupCounts(res.snapshot);
+      lastKnownCloudCountRef.current = cloudCounts.total;
+      const hasPotentialLoss =
+        localCounts.total < cloudCounts.total ||
+        localCounts.vehicles < cloudCounts.vehicles ||
+        localCounts.clients < cloudCounts.clients ||
+        localCounts.reservations < cloudCounts.reservations ||
+        localCounts.payments < cloudCounts.payments ||
+        localCounts.expenses < cloudCounts.expenses;
+      return {
+        ok: true,
+        exists: true,
+        revision: res.revision,
+        updatedAt: res.updatedAt || (res.snapshot as { exportedAt?: string }).exportedAt,
+        localCounts,
+        cloudCounts,
+        cloudSnapshot: res.snapshot,
+        hasPotentialLoss,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la comparaison avec le Cloud.';
+      return {
+        ok: false,
+        message: msg,
+        exists: false,
+        revision: 0,
+        localCounts,
+        cloudCounts: null,
+        cloudSnapshot: null,
+        hasPotentialLoss: false,
+      };
+    } finally {
+      setAppforgeBusy(false);
+    }
+  }, [
+    isOnline,
+    appforgeEntitlement.licenseToken,
+    vehicles,
+    clients,
+    drivers,
+    driverPayments,
+    reservations,
+    payments,
+    maintenance,
+    expenses,
+  ]);
+
+  const pushAppForgeSnapshot = useCallback(
+    async (opts?: { force?: boolean }): Promise<{ ok: boolean; message: string }> => {
+      if (!isOnline) {
+        return { ok: false, message: 'Hors ligne : sauvegarde conservée localement sur cet appareil.' };
+      }
+      if (!appforgeEntitlement.licenseToken) {
+        return {
+          ok: false,
+          message: 'Activez votre essai 7 jours ou une clé de licence pour activer la sauvegarde Cloud.',
+        };
+      }
+      const localCounts = computeBackupCounts({
+        vehicles,
+        clients,
+        drivers,
+        driverPayments,
+        reservations,
+        payments,
+        maintenance,
+        expenses,
+      });
+      if (
+        !opts?.force &&
+        lastKnownCloudCountRef.current !== null &&
+        localCounts.total < lastKnownCloudCountRef.current
+      ) {
+        const msg = `Envoi automatique bloqué : votre base locale contient moins d’éléments (${localCounts.total}) que le Cloud (${lastKnownCloudCountRef.current}). Vérifiez avant d’écraser le Cloud.`;
+        setAutoSyncPausedReason(msg);
+        pushToast(msg, 'warning');
+        return { ok: false, message: msg };
+      }
+
+      setAppforgeBusy(true);
+      setIsSyncing(true);
+      try {
+        const compactVehicles = vehicles.map((v) => ({
+          ...v,
+          photoUrl: v.photoUrl && v.photoUrl.startsWith('data:') ? '' : v.photoUrl,
+        }));
+        const snapshot = {
+          exportedAt: new Date().toISOString(),
+          agency,
+          vehicles: compactVehicles,
+          clients,
+          drivers,
+          driverPayments,
+          reservations,
+          payments,
+          maintenance,
+          expenses,
+        };
+        const res = await appforgePushSnapshot('madafleet', snapshot);
+        setAppforgeEntitlement(res.entitlement);
+        lastKnownCloudCountRef.current = localCounts.total;
+        setAutoSyncPausedReason(null);
+        const now = new Date().toISOString();
+        setLastSyncedAt(now);
+        setPendingMutations([]);
+        dirtyRef.current = false;
+        const msg = `Sauvegarde Cloud synchronisée (${Math.round(res.bytes / 1024)} Ko).`;
+        await appendLog('CLOUD_SYNC_PUSH', 'agency', 'main', msg);
+        pushToast(msg, 'success');
+        return { ok: true, message: msg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Échec de la synchronisation Cloud.';
+        pushToast(msg, 'error');
+        return { ok: false, message: msg };
+      } finally {
+        setAppforgeBusy(false);
+        setIsSyncing(false);
+      }
+    },
+    [
+      isOnline,
+      appforgeEntitlement.licenseToken,
+      agency,
+      vehicles,
+      clients,
+      drivers,
+      driverPayments,
+      reservations,
+      payments,
+      maintenance,
+      expenses,
+      appendLog,
+      pushToast,
+    ]
+  );
+
+  const applySnapshotPayload = useCallback((snap: Partial<LocalSnapshot>) => {
+    if (snap.agency) setAgency((prev) => ({ ...prev, ...snap.agency }));
+    if (Array.isArray(snap.vehicles)) setVehicles(snap.vehicles);
+    if (Array.isArray(snap.clients)) setClients(snap.clients);
+    if (Array.isArray(snap.drivers)) setDrivers(snap.drivers);
+    if (Array.isArray(snap.driverPayments)) setDriverPayments(snap.driverPayments);
+    if (Array.isArray(snap.reservations)) setReservations(snap.reservations);
+    if (Array.isArray(snap.payments)) setPayments(snap.payments);
+    if (Array.isArray(snap.maintenance)) setMaintenance(snap.maintenance);
+    if (Array.isArray(snap.expenses)) setExpenses(snap.expenses);
+  }, []);
+
+  const pullAppForgeSnapshot = useCallback(
+    async (prefetchedSnapshot?: Partial<LocalSnapshot> | null): Promise<{ ok: boolean; message: string }> => {
+      if (!prefetchedSnapshot && !isOnline) {
+        return { ok: false, message: 'Hors ligne : impossible de restaurer depuis le Cloud.' };
+      }
+      setAppforgeBusy(true);
+      setIsSyncing(true);
+      try {
+        let snapToApply = prefetchedSnapshot ?? null;
+        if (!snapToApply) {
+          const res = await appforgePullSnapshot<Partial<LocalSnapshot>>('madafleet');
+          setAppforgeEntitlement(res.entitlement);
+          snapToApply = res.snapshot;
+        }
+        if (!snapToApply) {
+          const msg = 'Aucune sauvegarde Cloud trouvée pour cette licence.';
+          pushToast(msg, 'info');
+          return { ok: true, message: msg };
+        }
+        // Safety restore point before overwriting local data with Cloud
+        captureSafetyRestorePoint('Avant restauration depuis le Cloud', false);
+        applySnapshotPayload(snapToApply);
+        lastKnownCloudCountRef.current = computeBackupCounts(snapToApply).total;
+        setAutoSyncPausedReason(null);
+        setLastSyncedAt(new Date().toISOString());
+        setPendingMutations([]);
+        dirtyRef.current = false;
+        const msg = 'Données restaurées depuis le Cloud (copie locale de sécurité conservée).';
+        await appendLog('CLOUD_SYNC_PULL', 'agency', 'main', msg);
+        pushToast(msg, 'success');
+        return { ok: true, message: msg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Échec de la restauration Cloud.';
+        pushToast(msg, 'error');
+        return { ok: false, message: msg };
+      } finally {
+        setAppforgeBusy(false);
+        setIsSyncing(false);
+      }
+    },
+    [isOnline, appendLog, pushToast, captureSafetyRestorePoint, applySnapshotPayload]
+  );
+
+  const syncNow = useCallback(async () => {
+    await pushAppForgeSnapshot({ force: true });
+  }, [pushAppForgeSnapshot]);
+
+  // Subtle debounced auto-sync ONLY when explicitly enabled AND NOT paused after a deletion
+  useEffect(() => {
+    if (
+      !dirtyRef.current ||
+      !isOnline ||
+      !agency.v3CloudSyncEnabled ||
+      !licenseInfo.cloudUnlocked ||
+      Boolean(autoSyncPausedReason)
+    ) {
+      return;
+    }
+    if (!appforgeEntitlement.licenseToken) return;
+    const timer = setTimeout(() => {
+      pushAppForgeSnapshot({ force: false });
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [
+    agency,
+    vehicles,
+    clients,
+    drivers,
+    driverPayments,
+    reservations,
+    payments,
+    maintenance,
+    expenses,
+    isOnline,
+    licenseInfo.cloudUnlocked,
+    appforgeEntitlement.licenseToken,
+    autoSyncPausedReason,
+    pushAppForgeSnapshot,
+  ]);
+
+  const clearAutoSyncPause = useCallback(() => {
+    setAutoSyncPausedReason(null);
+  }, []);
+
+  const createManualLocalBackup = useCallback(
+    async (downloadToo = true): Promise<{ ok: boolean; message: string }> => {
+      const data = getCurrentBackupData();
+      const reason = 'Sauvegarde manuelle';
+      const nextPoints = appendRestorePoint(data, reason);
+      setRestorePoints(nextPoints);
+      setLastLocalBackupAt(nextPoints[0]?.createdAt || new Date().toISOString());
+
+      const filename = formatBackupFilename('madafleet-backup');
+      const fullPayload = buildCompactPayload(data, reason, false);
+      const compactPayload = buildCompactPayload(data, reason, true);
+
+      const folderRes = await tryAutoWriteToBackupFolder(compactPayload, filename);
+      if (downloadToo && !folderRes.written) {
+        downloadJsonBackup(fullPayload, filename);
+      } else if (downloadToo && folderRes.target === 'folder') {
+        // Also confirm clearly without double download
+      }
+
+      const msg = folderRes.written
+        ? `Sauvegarde enregistrée dans ${folderRes.locationLabel}`
+        : `Sauvegarde téléchargée (${filename}) + point interne créé.`;
+      await appendLog('BACKUP_LOCAL', 'systeme', 'local', msg);
+      pushToast(msg, 'success');
+      return { ok: true, message: msg };
+    },
+    [getCurrentBackupData, appendLog, pushToast]
+  );
+
+  const restoreFromRestorePoint = useCallback(
+    async (id: string) => {
+      const target = restorePoints.find((p) => p.id === id);
+      if (!target) return;
+      captureSafetyRestorePoint('Avant restauration point local', false);
+      applySnapshotPayload(target.payload);
+      setAutoSyncPausedReason(null);
+      markDirty();
+      const msg = `Point de restauration « ${target.reason} » appliqué.`;
+      await appendLog('RESTAURATION_LOCALE', 'systeme', 'local', msg);
+      pushToast(msg, 'success');
+    },
+    [restorePoints, captureSafetyRestorePoint, applySnapshotPayload, markDirty, appendLog, pushToast]
+  );
+
+  const deleteRestorePoint = useCallback((id: string) => {
+    setRestorePoints(removeRestorePoint(id));
+  }, []);
+
+  const downloadRestorePoint = useCallback((id: string) => {
+    const target = restorePoints.find((p) => p.id === id);
+    if (!target) return;
+    downloadJsonBackup(target.payload, formatBackupFilename('madafleet-point'));
+  }, [restorePoints]);
+
+  const importJsonBackup = useCallback(
+    async (payload: MadaFleetBackupPayload) => {
+      captureSafetyRestorePoint('Avant import fichier JSON', false);
+      applySnapshotPayload(payload);
+      setAutoSyncPausedReason(null);
+      markDirty();
+      const counts = computeBackupCounts(payload);
+      const msg = `Sauvegarde importée (${counts.vehicles} véh., ${counts.clients} cli., ${counts.reservations} rés.).`;
+      await appendLog('IMPORT_JSON', 'systeme', 'local', msg);
+      pushToast(msg, 'success');
+    },
+    [captureSafetyRestorePoint, applySnapshotPayload, markDirty, appendLog, pushToast]
+  );
+
+  const chooseBackupFolder = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const name = await pickBackupDirectory();
+      if (!name) {
+        return {
+          ok: false,
+          message: 'Votre navigateur ne supporte pas la sélection de dossier. Utilisez le bouton Télécharger .json.',
+        };
+      }
+      setBackupFolderName(name);
+      // Immediately write one backup into the newly selected folder to confirm it works
+      const payload = buildCompactPayload(getCurrentBackupData(), 'Test dossier sauvegarde', true);
+      const filename = formatBackupFilename('madafleet-auto');
+      await tryAutoWriteToBackupFolder(payload, filename);
+      const msg = `Dossier « ${name} » connecté pour les sauvegardes automatiques.`;
+      pushToast(msg, 'success');
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Sélection du dossier annulée.'
+          : 'Impossible d’accéder au dossier sélectionné.';
+      return { ok: false, message: msg };
+    }
+  }, [getCurrentBackupData, pushToast]);
+
+  const disconnectBackupFolder = useCallback(async () => {
+    await forgetBackupDirectory();
+    setBackupFolderName(null);
+    pushToast('Dossier de sauvegarde automatique déconnecté.', 'info');
   }, [pushToast]);
 
   const enterLocalMode = useCallback(() => {
@@ -723,559 +1013,398 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // ignore
     }
-    pushToast('Mode local hors ligne activé sur cet appareil.', 'info');
-  }, [pushToast]);
+  }, []);
 
-  const logout = useCallback(async () => {
+  const enterCloudMode = useCallback(() => {
+    setWorkspaceMode('cloudflare');
     try {
-      if (user) await signOut(auth);
+      localStorage.setItem(MODE_KEY, 'cloudflare');
     } catch {
       // ignore
     }
+  }, []);
+
+  const logout = useCallback(() => {
     setWorkspaceMode(null);
-    setProfile(null);
     try {
       localStorage.removeItem(MODE_KEY);
     } catch {
       // ignore
     }
-  }, [user]);
+  }, []);
 
-  // Seed realistic Madagascar dataset (explicit action only!)
   const seedSampleData = useCallback(async () => {
-    const seed = createInitialSeedData(actorUid, deviceId);
+    const seed = createInitialSeedData('local', deviceId);
     setAgency(seed.agency);
     setVehicles(seed.vehicles);
     setClients(seed.clients);
+    setDrivers(createSampleDrivers());
+    setDriverPayments([]);
     setReservations(seed.reservations);
     setPayments(seed.payments);
-    setMaintenance(seed.maintenance);
-    setExpenses(seed.expenses);
+    setMaintenance(seed.maintenance.map((m) => ({ ...m, paid: true })));
+    setExpenses(seed.expenses.map((e) => ({ ...e, paid: true })));
+    await appendLog('RECHARGEMENT_DEMO', 'systeme', 'local', 'Données d’exemple Madagascar rechargées.');
+    pushToast('Données d’exemple chargées.', 'success');
+    markDirty();
+  }, [deviceId, appendLog, pushToast, markDirty]);
 
-    if (cloudActive && user && isAdmin) {
-      setIsSyncing(true);
-      try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'agencies', 'main'), stripUndefined({ ...seed.agency, updatedBy: user.uid, updatedAt: serverTimestamp() }));
-        for (const v of seed.vehicles) {
-          batch.set(doc(db, 'vehicles', v.id), stripUndefined({ ...v, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-        }
-        for (const c of seed.clients) {
-          batch.set(doc(db, 'clients', c.id), stripUndefined({ ...c, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-        }
-        for (const r of seed.reservations) {
-          batch.set(doc(db, 'reservations', r.id), stripUndefined({ ...r, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-        }
-        for (const p of seed.payments) {
-          batch.set(doc(db, 'payments', p.id), stripUndefined({ ...p, createdBy: user.uid, createdAt: serverTimestamp() }));
-        }
-        for (const m of seed.maintenance) {
-          batch.set(doc(db, 'maintenance', m.id), stripUndefined({ ...m, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-        }
-        for (const e of seed.expenses) {
-          batch.set(doc(db, 'expenses', e.id), stripUndefined({ ...e, createdBy: user.uid, createdAt: serverTimestamp() }));
-        }
-        await batch.commit();
-        pushToast('Flotte et données de démonstration enregistrées dans Firestore.', 'success');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, 'seed');
-      } finally {
-        setIsSyncing(false);
-      }
-    } else {
-      pushToast('Données de démonstration chargées localement.', 'success');
-    }
-  }, [actorUid, deviceId, cloudActive, user, isAdmin, pushToast]);
+  const clearDemoData = useCallback(async () => {
+    captureSafetyRestorePoint('Avant effacement des données d’exemple', true);
+    const empty = createEmptyStore(deviceId);
+    // Preserve legal agency identity & license configuration
+    setAgency((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+    }));
+    setVehicles([]);
+    setClients([]);
+    setDrivers([]);
+    setDriverPayments([]);
+    setReservations([]);
+    setPayments([]);
+    setMaintenance([]);
+    setExpenses([]);
+    setAuditLogs(empty.auditLogs);
+    setPendingMutations([]);
+    setAutoSyncPausedReason(
+      'Base locale effacée : la synchro Cloud automatique est en pause pour ne pas écraser votre sauvegarde Cloud.'
+    );
+    pushToast('Données d’exemple effacées. Copie de sécurité locale conservée.', 'success');
+    markDirty();
+  }, [deviceId, captureSafetyRestorePoint, pushToast, markDirty]);
 
-  // Migrate local snapshot into Firestore (idempotent)
-  const migrateLocalToFirebase = useCallback(async () => {
-    if (!cloudActive || !user || !isOnline) {
-      pushToast('Connectez-vous à Internet avec un compte Google actif pour migrer.', 'warning');
-      return;
-    }
-    setIsSyncing(true);
-    try {
-      const batch = writeBatch(db);
-      if (isAdmin) {
-        batch.set(doc(db, 'agencies', 'main'), stripUndefined({ ...agency, updatedBy: user.uid, updatedAt: serverTimestamp() }));
-      }
-      vehicles.slice(0, 50).forEach((v) =>
-        batch.set(doc(db, 'vehicles', v.id), stripUndefined({ ...v, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
-      );
-      clients.slice(0, 50).forEach((c) =>
-        batch.set(doc(db, 'clients', c.id), stripUndefined({ ...c, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
-      );
-      reservations.slice(0, 50).forEach((r) =>
-        batch.set(doc(db, 'reservations', r.id), stripUndefined({ ...r, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
-      );
-      payments.slice(0, 50).forEach((p) =>
-        batch.set(doc(db, 'payments', p.id), stripUndefined({ ...p, createdBy: user.uid, createdAt: serverTimestamp() }))
-      );
-      maintenance.slice(0, 40).forEach((m) =>
-        batch.set(doc(db, 'maintenance', m.id), stripUndefined({ ...m, createdBy: user.uid, updatedBy: user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }))
-      );
-      expenses.slice(0, 40).forEach((e) =>
-        batch.set(doc(db, 'expenses', e.id), stripUndefined({ ...e, createdBy: user.uid, createdAt: serverTimestamp() }))
-      );
-      await batch.commit();
-      setLastSyncedAt(new Date().toISOString());
-      setPendingMutations([]);
-      pushToast('Synchronisation initiale vers Firestore terminée.', 'success');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'migrate');
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [cloudActive, user, isOnline, isAdmin, agency, vehicles, clients, reservations, payments, maintenance, expenses, pushToast]);
-
-  // Generic save/delete helper with optimistic local update + Firestore offline persistence
-  const persistEntity = useCallback(
-    async <T extends { id: string }>(
-      colName: PendingMutation['collection'],
-      docObj: T,
-      isNew: boolean
-    ) => {
-      if (!cloudActive || !user) {
-        return;
-      }
-      if (!isOnline) {
-        queueMutation({ collection: colName, docId: docObj.id, op: 'set', payload: docObj as unknown as Record<string, unknown> });
-        return;
-      }
-      const ref = doc(db, colName, docObj.id);
-      try {
-        const clean = stripUndefined(docObj as unknown as Record<string, unknown>);
-        if (isNew) {
-          await setDoc(ref, {
-            ...clean,
-            createdAt: serverTimestamp(),
-            ...(colName !== 'payments' && colName !== 'expenses' && colName !== 'auditLogs'
-              ? { updatedAt: serverTimestamp() }
-              : {}),
-          });
-        } else {
-          const { createdAt: _c, createdBy: _cb, ...rest } = clean;
-          await updateDoc(ref, {
-            ...rest,
-            ...(colName !== 'payments' && colName !== 'expenses' ? { updatedAt: serverTimestamp() } : {}),
-          });
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.toLowerCase().includes('offline') || msg.toLowerCase().includes('unavailable')) {
-          queueMutation({ collection: colName, docId: docObj.id, op: 'set', payload: docObj as unknown as Record<string, unknown> });
-        } else {
-          handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `${colName}/${docObj.id}`);
-        }
-      }
+  const saveAgencySettings = useCallback(
+    async (s: AgencySettings) => {
+      setAgency({ ...s, updatedBy: 'local', updatedAt: new Date().toISOString() });
+      await appendLog('PARAMETRES_MAJ', 'agency', 'main', `Paramètres enregistrés (${s.name}).`);
+      pushToast('Paramètres de l’agence enregistrés.', 'success');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation]
+    [appendLog, pushToast, markDirty]
   );
 
-  // CRUD: Vehicles
   const saveVehicle = useCallback(
-    async (input: Omit<Vehicle, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> & Partial<Pick<Vehicle, 'createdBy' | 'createdAt' | 'version'>>) => {
-      const existing = vehicles.find((v) => v.id === input.id);
+    async (
+      input: Omit<Vehicle, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> &
+        Partial<Pick<Vehicle, 'createdBy' | 'createdAt' | 'version'>>
+    ) => {
       const now = new Date().toISOString();
-      const full: Vehicle = {
+      const exists = vehicles.some((x) => x.id === input.id);
+      const next: Vehicle = {
         ...input,
-        createdBy: existing?.createdBy || actorUid,
-        updatedBy: actorUid,
-        version: (existing?.version || 0) + 1,
-        createdAt: existing?.createdAt || now,
+        createdBy: input.createdBy || 'local',
+        updatedBy: 'local',
+        version: (input.version || 0) + 1,
+        createdAt: input.createdAt || now,
         updatedAt: now,
       };
-      setVehicles((prev) => (existing ? prev.map((v) => (v.id === full.id ? full : v)) : [full, ...prev]));
-      await persistEntity('vehicles', full, !existing);
-      await appendLog(existing ? 'MAJ_VEHICULE' : 'AJOUT_VEHICULE', 'vehicle', full.id, `${full.brand} ${full.model} (${full.plate})`);
-      pushToast(existing ? 'Véhicule mis à jour.' : 'Véhicule ajouté à la flotte.');
+      setVehicles((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      await appendLog(exists ? 'VEHICULE_MAJ' : 'VEHICULE_AJOUT', 'vehicle', next.id, `${next.brand} ${next.model} (${next.plate})`);
+      pushToast(exists ? 'Véhicule mis à jour.' : 'Véhicule ajouté.', 'success');
+      markDirty();
     },
-    [vehicles, actorUid, persistEntity, appendLog, pushToast]
+    [vehicles, appendLog, pushToast, markDirty]
   );
 
   const deleteVehicle = useCallback(
     async (id: string) => {
-      setVehicles((prev) => prev.filter((v) => v.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'vehicles', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'vehicles', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `vehicles/${id}`);
-          }
-        }
-      }
-      pushToast('Véhicule supprimé.', 'info');
+      captureSafetyRestorePoint('Avant suppression véhicule', false);
+      setVehicles((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Véhicule supprimé : synchro Cloud mise en pause par sécurité.');
+      await appendLog('VEHICULE_SUPP', 'vehicle', id, 'Véhicule supprimé (copie locale créée).');
+      pushToast('Véhicule supprimé. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, appendLog, pushToast, markDirty]
   );
 
-  // CRUD: Clients
   const saveClient = useCallback(
-    async (input: Omit<Client, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> & Partial<Pick<Client, 'createdBy' | 'createdAt' | 'version'>>) => {
-      const existing = clients.find((c) => c.id === input.id);
+    async (
+      input: Omit<Client, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt'> &
+        Partial<Pick<Client, 'createdBy' | 'createdAt' | 'version'>>
+    ) => {
       const now = new Date().toISOString();
-      const full: Client = {
+      const exists = clients.some((x) => x.id === input.id);
+      const next: Client = {
         ...input,
-        createdBy: existing?.createdBy || actorUid,
-        updatedBy: actorUid,
-        version: (existing?.version || 0) + 1,
-        createdAt: existing?.createdAt || now,
+        createdBy: input.createdBy || 'local',
+        updatedBy: 'local',
+        version: (input.version || 0) + 1,
+        createdAt: input.createdAt || now,
         updatedAt: now,
       };
-      setClients((prev) => (existing ? prev.map((c) => (c.id === full.id ? full : c)) : [full, ...prev]));
-      await persistEntity('clients', full, !existing);
-      await appendLog(existing ? 'MAJ_CLIENT' : 'AJOUT_CLIENT', 'client', full.id, full.fullName);
-      pushToast(existing ? 'Fiche client mise à jour.' : 'Client enregistré.');
+      setClients((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      await appendLog(exists ? 'CLIENT_MAJ' : 'CLIENT_AJOUT', 'client', next.id, next.fullName);
+      pushToast(exists ? 'Client mis à jour.' : 'Client ajouté.', 'success');
+      markDirty();
     },
-    [clients, actorUid, persistEntity, appendLog, pushToast]
+    [clients, appendLog, pushToast, markDirty]
   );
 
   const deleteClient = useCallback(
     async (id: string) => {
-      setClients((prev) => prev.filter((c) => c.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'clients', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'clients', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `clients/${id}`);
-          }
-        }
-      }
-      pushToast('Client supprimé.', 'info');
+      captureSafetyRestorePoint('Avant suppression client', false);
+      setClients((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Client supprimé : synchro Cloud mise en pause par sécurité.');
+      await appendLog('CLIENT_SUPP', 'client', id, 'Client supprimé (copie locale créée).');
+      pushToast('Client supprimé. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, appendLog, pushToast, markDirty]
   );
 
-  // CRUD: Reservations
-  const saveReservation = useCallback(
-    async (input: Omit<Reservation, 'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt' | 'deviceId' | 'clientMutationId'> & Partial<Pick<Reservation, 'createdBy' | 'createdAt' | 'version' | 'deviceId' | 'clientMutationId'>>) => {
-      const existing = reservations.find((r) => r.id === input.id);
+  const saveDriver = useCallback(
+    async (input: Omit<Driver, 'createdAt' | 'updatedAt'> & Partial<Pick<Driver, 'createdAt'>>) => {
       const now = new Date().toISOString();
-      const full: Reservation = {
+      const exists = drivers.some((x) => x.id === input.id);
+      const next: Driver = {
         ...input,
-        deviceId: existing?.deviceId || input.deviceId || deviceId,
-        clientMutationId: existing?.clientMutationId || input.clientMutationId || generateId('mut'),
-        createdBy: existing?.createdBy || actorUid,
-        updatedBy: actorUid,
-        version: (existing?.version || 0) + 1,
-        createdAt: existing?.createdAt || now,
+        createdAt: input.createdAt || now,
         updatedAt: now,
       };
-      setReservations((prev) => (existing ? prev.map((r) => (r.id === full.id ? full : r)) : [full, ...prev]));
-      await persistEntity('reservations', full, !existing);
-      await appendLog(existing ? 'MAJ_RESERVATION' : 'NOUVELLE_RESERVATION', 'reservation', full.id, `${full.code} (${full.status})`);
-
-      // Sync vehicle status automatically when departing / returning
-      const veh = vehicles.find((v) => v.id === full.vehicleId);
-      if (veh) {
-        let nextStatus = veh.status;
-        let nextMileage = veh.mileage;
-        if (full.status === 'en_cours') {
-          nextStatus = 'loue';
-          if (full.checkoutKm && full.checkoutKm > nextMileage) nextMileage = full.checkoutKm;
-        } else if ((full.status === 'terminee' || full.status === 'annulee') && veh.status === 'loue') {
-          const hasOtherActive = reservations.some(
-            (r) => r.id !== full.id && !r.archived && r.vehicleId === veh.id && r.status === 'en_cours'
-          );
-          const hasBlockingMnt = maintenance.some(
-            (m) => m.vehicleId === veh.id && m.blockVehicle && m.status !== 'terminee'
-          );
-          nextStatus = hasBlockingMnt ? 'maintenance' : hasOtherActive ? 'loue' : 'disponible';
-          if (full.checkinKm && full.checkinKm > nextMileage) nextMileage = full.checkinKm;
-        }
-        if (nextStatus !== veh.status || nextMileage !== veh.mileage) {
-          await saveVehicle({ ...veh, status: nextStatus, mileage: nextMileage });
-        }
-      }
+      setDrivers((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      await appendLog(exists ? 'CHAUFFEUR_MAJ' : 'CHAUFFEUR_AJOUT', 'driver', next.id, next.fullName);
+      pushToast(exists ? 'Chauffeur mis à jour.' : 'Chauffeur ajouté.', 'success');
+      markDirty();
     },
-    [reservations, vehicles, maintenance, deviceId, actorUid, persistEntity, appendLog, saveVehicle]
+    [drivers, appendLog, pushToast, markDirty]
+  );
+
+  const deleteDriver = useCallback(
+    async (id: string) => {
+      captureSafetyRestorePoint('Avant suppression chauffeur', false);
+      setDrivers((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Chauffeur supprimé : synchro Cloud mise en pause par sécurité.');
+      await appendLog('CHAUFFEUR_SUPP', 'driver', id, 'Chauffeur supprimé (copie locale créée).');
+      pushToast('Chauffeur supprimé. Point de restauration local créé.', 'warning');
+      markDirty();
+    },
+    [captureSafetyRestorePoint, appendLog, pushToast, markDirty]
+  );
+
+  const addDriverPayment = useCallback(
+    async (input: Omit<DriverPayment, 'createdAt'>, recordAsExpense = true) => {
+      const now = new Date().toISOString();
+      const next: DriverPayment = { ...input, createdAt: now };
+      setDriverPayments((prev) => [next, ...prev]);
+      const drv = drivers.find((d) => d.id === input.driverId);
+      if (recordAsExpense) {
+        const exp: Expense = {
+          id: generateId('exp'),
+          label: `Prime chauffeur — ${drv?.fullName || 'Chauffeur'} (${input.label})`,
+          category: 'salaire_chauffeur',
+          amount: input.amount,
+          date: input.date,
+          method: input.method,
+          paid: true,
+          notes: input.notes,
+          createdBy: 'local',
+          createdAt: now,
+        };
+        setExpenses((prev) => [exp, ...prev]);
+      }
+      await appendLog('PRIME_CHAUFFEUR', 'driver', input.driverId, `Versement prime ${input.amount} Ar (${drv?.fullName || ''})`);
+      pushToast('Versement de prime enregistré.', 'success');
+      markDirty();
+    },
+    [drivers, appendLog, pushToast, markDirty]
+  );
+
+  const deleteDriverPayment = useCallback(
+    async (id: string) => {
+      captureSafetyRestorePoint('Avant suppression prime chauffeur', false);
+      setDriverPayments((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Prime chauffeur supprimée : synchro Cloud mise en pause par sécurité.');
+      pushToast('Versement supprimé. Point de restauration local créé.', 'warning');
+      markDirty();
+    },
+    [captureSafetyRestorePoint, pushToast, markDirty]
+  );
+
+  const saveReservation = useCallback(
+    async (
+      input: Omit<
+        Reservation,
+        'createdBy' | 'updatedBy' | 'version' | 'createdAt' | 'updatedAt' | 'deviceId' | 'clientMutationId'
+      > &
+        Partial<Pick<Reservation, 'createdBy' | 'createdAt' | 'version' | 'deviceId' | 'clientMutationId'>>
+    ) => {
+      const now = new Date().toISOString();
+      const exists = reservations.some((x) => x.id === input.id);
+      const next: Reservation = {
+        ...input,
+        deviceId: input.deviceId || deviceId,
+        clientMutationId: input.clientMutationId || generateId('mut'),
+        createdBy: input.createdBy || 'local',
+        updatedBy: 'local',
+        version: (input.version || 0) + 1,
+        createdAt: input.createdAt || now,
+        updatedAt: now,
+      };
+      setReservations((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      await appendLog(exists ? 'RESA_MAJ' : 'RESA_AJOUT', 'reservation', next.id, `Dossier ${next.code}`);
+      pushToast(exists ? `Réservation ${next.code} mise à jour.` : `Réservation ${next.code} enregistrée.`, 'success');
+      markDirty();
+    },
+    [reservations, deviceId, appendLog, pushToast, markDirty]
   );
 
   const deleteReservation = useCallback(
     async (id: string) => {
-      setReservations((prev) => prev.filter((r) => r.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'reservations', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'reservations', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `reservations/${id}`);
-          }
-        }
-      }
-      pushToast('Réservation supprimée.', 'info');
+      captureSafetyRestorePoint('Avant suppression réservation', false);
+      setReservations((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Réservation supprimée : synchro Cloud mise en pause par sécurité.');
+      await appendLog('RESA_SUPP', 'reservation', id, 'Réservation supprimée (copie locale créée).');
+      pushToast('Réservation supprimée. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, appendLog, pushToast, markDirty]
   );
 
-  // CRUD: Payments
   const addPayment = useCallback(
     async (input: Omit<Payment, 'createdBy' | 'createdAt' | 'clientMutationId'>) => {
       const now = new Date().toISOString();
-      const full: Payment = {
+      const next: Payment = {
         ...input,
-        clientMutationId: generateId('pmut'),
-        createdBy: actorUid,
+        clientMutationId: generateId('mut'),
+        createdBy: 'local',
         createdAt: now,
       };
-      setPayments((prev) => [full, ...prev]);
-      await persistEntity('payments', full, true);
-      await appendLog('PAIEMENT', 'payment', full.id, `${full.type} · ${full.method} · ${full.amount} Ar`);
-      pushToast('Paiement enregistré.');
+      setPayments((prev) => [next, ...prev]);
+      await appendLog('PAIEMENT_AJOUT', 'payment', next.id, `${input.type} · ${input.amount} Ar`);
+      pushToast('Paiement enregistré.', 'success');
+      markDirty();
     },
-    [actorUid, persistEntity, appendLog, pushToast]
+    [appendLog, pushToast, markDirty]
   );
 
   const deletePayment = useCallback(
     async (id: string) => {
-      setPayments((prev) => prev.filter((p) => p.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'payments', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'payments', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `payments/${id}`);
-          }
-        }
-      }
-      pushToast('Paiement supprimé.', 'info');
+      captureSafetyRestorePoint('Avant suppression paiement', false);
+      setPayments((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Paiement supprimé : synchro Cloud mise en pause par sécurité.');
+      pushToast('Paiement supprimé. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, pushToast, markDirty]
   );
 
-  // CRUD: Maintenance (auto-blocks vehicle!)
   const saveMaintenance = useCallback(
-    async (input: Omit<MaintenanceRecord, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> & Partial<Pick<MaintenanceRecord, 'createdBy' | 'createdAt'>>) => {
-      const existing = maintenance.find((m) => m.id === input.id);
+    async (
+      input: Omit<MaintenanceRecord, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> &
+        Partial<Pick<MaintenanceRecord, 'createdBy' | 'createdAt'>>
+    ) => {
       const now = new Date().toISOString();
-      const full: MaintenanceRecord = {
+      const exists = maintenance.some((x) => x.id === input.id);
+      const next: MaintenanceRecord = {
         ...input,
-        createdBy: existing?.createdBy || actorUid,
-        updatedBy: actorUid,
-        createdAt: existing?.createdAt || now,
+        paid: input.paid ?? true,
+        createdBy: input.createdBy || 'local',
+        updatedBy: 'local',
+        createdAt: input.createdAt || now,
         updatedAt: now,
       };
-      setMaintenance((prev) => (existing ? prev.map((m) => (m.id === full.id ? full : m)) : [full, ...prev]));
-      await persistEntity('maintenance', full, !existing);
-      await appendLog('MAINTENANCE', 'maintenance', full.id, `${full.title} (${full.status})`);
-
-      const veh = vehicles.find((v) => v.id === full.vehicleId);
-      if (veh) {
-        let nextStatus = veh.status;
-        if (full.blockVehicle && full.status !== 'terminee') {
-          nextStatus = 'maintenance';
-        } else if (full.status === 'terminee' && veh.status === 'maintenance') {
-          const otherBlocking = maintenance.some(
-            (m) => m.id !== full.id && m.vehicleId === veh.id && m.blockVehicle && m.status !== 'terminee'
-          );
-          const hasRental = reservations.some(
-            (r) => !r.archived && r.vehicleId === veh.id && r.status === 'en_cours'
-          );
-          nextStatus = otherBlocking ? 'maintenance' : hasRental ? 'loue' : 'disponible';
-        }
-        const nextMileage =
-          full.mileageAtService && full.mileageAtService > veh.mileage ? full.mileageAtService : veh.mileage;
-        if (nextStatus !== veh.status || nextMileage !== veh.mileage) {
-          await saveVehicle({ ...veh, status: nextStatus, mileage: nextMileage });
-        }
+      setMaintenance((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      if (next.blockVehicle && next.status !== 'terminee') {
+        setVehicles((prev) =>
+          prev.map((v) => (v.id === next.vehicleId ? { ...v, status: 'maintenance', updatedAt: now } : v))
+        );
+      } else if (next.status === 'terminee') {
+        setVehicles((prev) =>
+          prev.map((v) => (v.id === next.vehicleId && v.status === 'maintenance' ? { ...v, status: 'disponible', updatedAt: now } : v))
+        );
       }
-      pushToast(existing ? 'Intervention mise à jour.' : 'Maintenance enregistrée.');
+      await appendLog(exists ? 'MAINT_MAJ' : 'MAINT_AJOUT', 'maintenance', next.id, next.title);
+      pushToast(exists ? 'Intervention mise à jour.' : 'Intervention ajoutée.', 'success');
+      markDirty();
     },
-    [maintenance, vehicles, reservations, actorUid, persistEntity, appendLog, saveVehicle, pushToast]
+    [maintenance, appendLog, pushToast, markDirty]
   );
 
   const deleteMaintenance = useCallback(
     async (id: string) => {
-      setMaintenance((prev) => prev.filter((m) => m.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'maintenance', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'maintenance', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `maintenance/${id}`);
-          }
-        }
-      }
-      pushToast('Intervention supprimée.', 'info');
+      captureSafetyRestorePoint('Avant suppression maintenance', false);
+      setMaintenance((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Intervention supprimée : synchro Cloud mise en pause par sécurité.');
+      pushToast('Intervention supprimée. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, pushToast, markDirty]
   );
 
-  // CRUD: Expenses
   const addExpense = useCallback(
     async (input: Omit<Expense, 'createdBy' | 'createdAt'>) => {
-      const full: Expense = {
+      const now = new Date().toISOString();
+      const next: Expense = {
         ...input,
-        createdBy: actorUid,
-        createdAt: new Date().toISOString(),
+        paid: input.paid ?? true,
+        createdBy: 'local',
+        createdAt: now,
       };
-      setExpenses((prev) => [full, ...prev]);
-      await persistEntity('expenses', full, true);
-      await appendLog('DEPENSE', 'expense', full.id, `${full.label} · ${full.amount} Ar`);
-      pushToast('Dépense enregistrée.');
+      setExpenses((prev) => [next, ...prev]);
+      await appendLog('DEPENSE_AJOUT', 'expense', next.id, `${next.label} (${next.amount} Ar)`);
+      pushToast('Dépense enregistrée.', 'success');
+      markDirty();
     },
-    [actorUid, persistEntity, appendLog, pushToast]
+    [appendLog, pushToast, markDirty]
   );
 
   const deleteExpense = useCallback(
     async (id: string) => {
-      setExpenses((prev) => prev.filter((e) => e.id !== id));
-      if (cloudActive && user) {
-        if (!isOnline) queueMutation({ collection: 'expenses', docId: id, op: 'delete' });
-        else {
-          try {
-            await deleteDoc(doc(db, 'expenses', id));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `expenses/${id}`);
-          }
-        }
-      }
-      pushToast('Dépense supprimée.', 'info');
+      captureSafetyRestorePoint('Avant suppression dépense', false);
+      setExpenses((prev) => prev.filter((x) => x.id !== id));
+      setAutoSyncPausedReason('Dépense supprimée : synchro Cloud mise en pause par sécurité.');
+      pushToast('Dépense supprimée. Point de restauration local créé.', 'warning');
+      markDirty();
     },
-    [cloudActive, user, isOnline, queueMutation, pushToast]
+    [captureSafetyRestorePoint, pushToast, markDirty]
   );
 
-  // Agency settings
-  const saveAgencySettings = useCallback(
-    async (next: AgencySettings) => {
-      const updated: AgencySettings = {
-        ...next,
-        currency: 'MGA',
-        updatedBy: actorUid,
-        updatedAt: new Date().toISOString(),
-      };
-      setAgency(updated);
-      if (cloudActive && user && isAdmin) {
-        if (!isOnline) {
-          queueMutation({ collection: 'agencies', docId: 'main', op: 'set', payload: updated as unknown as Record<string, unknown> });
-        } else {
-          try {
-            await setDoc(doc(db, 'agencies', 'main'), stripUndefined({ ...updated, updatedBy: user.uid, updatedAt: serverTimestamp() }));
-          } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, 'agencies/main');
-          }
-        }
-      }
-      pushToast('Paramètres de l’agence enregistrés.');
-    },
-    [actorUid, cloudActive, user, isAdmin, isOnline, queueMutation, pushToast]
-  );
+  const updateStaffRole = useCallback(async (_uid: string, _role: UserRole, _active: boolean) => {
+    pushToast('Mode mono-poste / licence Cloudflare actif.', 'info');
+  }, [pushToast]);
 
-  const updateStaffRole = useCallback(
-    async (uid: string, role: UserRole, active: boolean) => {
-      if (!cloudActive || !user || !isAdmin) return;
-      try {
-        await updateDoc(doc(db, 'users', uid), {
-          role,
-          active,
-          updatedAt: serverTimestamp(),
-        });
-        pushToast('Rôle mis à jour.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
-      }
-    },
-    [cloudActive, user, isAdmin, pushToast]
-  );
-
-  // Atomic invoice numbering (Firestore transaction online, provisional PROV-DEV-YYYY-SEQ offline)
   const issueInvoiceForReservation = useCallback(
     async (reservationId: string): Promise<string> => {
-      const r = reservations.find((item) => item.id === reservationId);
-      if (!r) throw new Error('Réservation introuvable');
-      if (r.invoiceStatus === 'officielle' && r.invoiceNumber) {
-        return r.invoiceNumber;
-      }
-
+      const r = reservations.find((x) => x.id === reservationId);
+      if (!r) return '';
+      if (r.invoiceNumber && r.invoiceStatus === 'officielle') return r.invoiceNumber;
       const year = new Date().getFullYear();
+      const seq = nextInvoiceSeq();
+      const num = getOfficialInvoiceNumber(agency.invoicePrefix || 'FAC', year, seq);
       const issuedAt = todayISO();
-
-      if (cloudActive && user && isOnline) {
-        const counterRef = doc(db, 'counters', `invoice_${year}`);
-        try {
-          const officialNum = await runTransaction(db, async (tx) => {
-            const snap = await tx.get(counterRef);
-            const nextSeq = snap.exists() ? Number(snap.data().seq || 0) + 1 : 1;
-            if (snap.exists()) {
-              tx.update(counterRef, {
-                seq: nextSeq,
-                updatedBy: user.uid,
-                updatedAt: serverTimestamp(),
-              });
-            } else {
-              tx.set(counterRef, {
-                year,
-                seq: 1,
-                updatedBy: user.uid,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            return getOfficialInvoiceNumber(agency.invoicePrefix, year, nextSeq);
-          });
-          await saveReservation({
-            ...r,
-            invoiceNumber: officialNum,
-            invoiceStatus: 'officielle',
-            invoiceIssuedAt: issuedAt,
-          });
-          await appendLog('FACTURE_OFFICIELLE', 'reservation', r.id, `Numéro fiscal attribué : ${officialNum}`);
-          pushToast(`Facture officielle ${officialNum} émise.`, 'success');
-          return officialNum;
-        } catch (err) {
-          console.warn('Transaction compteur échouée, émission provisoire hors ligne:', err);
-        }
-      }
-
-      // Offline / local fallback: collision-free provisional number
-      const provNum = r.provisionalInvoiceNumber || getProvisionalInvoiceNumber(year, nextProvisionalSeq());
       await saveReservation({
         ...r,
-        provisionalInvoiceNumber: provNum,
-        invoiceStatus: 'provisoire',
+        invoiceNumber: num,
+        invoiceStatus: 'officielle',
         invoiceIssuedAt: issuedAt,
       });
-      await appendLog('FACTURE_PROVISOIRE', 'reservation', r.id, `Numéro provisoire hors ligne : ${provNum}`);
-      pushToast(`Facture provisoire ${provNum} émise (hors ligne).`, 'warning');
-      return provNum;
+      await appendLog('FACTURE_EMISE', 'reservation', r.id, `Facture numérotée : ${num}`);
+      pushToast(`Facture ${num} générée.`, 'success');
+      return num;
     },
-    [reservations, cloudActive, user, isOnline, agency.invoicePrefix, saveReservation, appendLog, pushToast]
+    [reservations, agency.invoicePrefix, saveReservation, appendLog, pushToast]
   );
 
   const upgradeProvisionalInvoices = useCallback(async () => {
-    if (!cloudActive || !user || !isOnline) {
-      pushToast('Connexion cloud requise pour attribuer les numéros officiels FAC.', 'warning');
-      return 0;
-    }
     let count = 0;
     for (const r of provisionalInvoices) {
       await issueInvoiceForReservation(r.id);
-      count++;
+      count += 1;
     }
-    if (count > 0) pushToast(`${count} facture(s) provisoire(s) convertie(s) en numéros officiels.`);
     return count;
-  }, [cloudActive, user, isOnline, provisionalInvoices, issueInvoiceForReservation, pushToast]);
+  }, [provisionalInvoices, issueInvoiceForReservation]);
 
   const resolveReservationConflict = useCallback(
-    async (keepId: string, cancelId: string, note = 'Conflit hors ligne résolu : priorité accordée.') => {
+    async (keepId: string, cancelId: string, note = 'Conflit résolu : priorité accordée.') => {
       const keep = reservations.find((r) => r.id === keepId);
       const cancel = reservations.find((r) => r.id === cancelId);
-      if (keep) {
-        await saveReservation({ ...keep, conflictStatus: 'resolu', conflictNote: note });
-      }
-      if (cancel) {
-        await saveReservation({ ...cancel, status: 'annulee', conflictStatus: 'resolu', conflictNote: note });
-      }
-      await appendLog('RESOLUTION_CONFLIT', 'reservation', keepId, `Conflit résolu : ${keep?.code} conservée, ${cancel?.code} annulée.`);
-      pushToast('Conflit résolu : la réservation concurrente a été annulée.', 'success');
+      if (keep) await saveReservation({ ...keep, conflictStatus: 'resolu', conflictNote: note });
+      if (cancel) await saveReservation({ ...cancel, status: 'annulee', conflictStatus: 'resolu', conflictNote: note });
+      pushToast('Conflit résolu.', 'success');
     },
-    [reservations, saveReservation, appendLog, pushToast]
+    [reservations, saveReservation, pushToast]
   );
 
   const markConflictResolved = useCallback(
@@ -1283,122 +1412,167 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const r = reservations.find((x) => x.id === id);
       if (!r) return;
       await saveReservation({ ...r, conflictStatus: 'resolu', conflictNote: note });
-      pushToast('Conflit marqué comme résolu.');
     },
-    [reservations, saveReservation, pushToast]
+    [reservations, saveReservation]
   );
 
-  const activateTrial7Days = useCallback(async () => {
-    const start = todayISO();
-    const expires = addDaysISO(start, 7);
-    const updated: AgencySettings = {
-      ...agency,
-      v3LicenseEnabled: true,
-      v3LicensePlan: 'trial_7d',
-      v3LicenseKey: '',
-      v3TrialStartedAt: start,
-      v3LicenseExpiresAt: expires,
-      v3CloudSyncEnabled: true,
-    };
-    await saveAgencySettings(updated);
-    await appendLog('LICENCE_ESSAI', 'agency', 'main', `Essai 7 jours activé jusqu'au ${expires}.`);
-    pushToast(`Essai gratuit 7 jours activé jusqu'au ${expires}. La synchro Google est débloquée.`, 'success');
-  }, [agency, saveAgencySettings, appendLog, pushToast]);
+  const verifyAppForgeStatus = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (!isOnline) {
+      return { ok: false, message: 'Hors ligne : vérification reportée.' };
+    }
+    setAppforgeBusy(true);
+    try {
+      const res = await appforgeCheckStatus();
+      setAppforgeEntitlement(res.entitlement);
+      const ok = res.state === 'active' || res.state === 'trial';
+      pushToast(res.message, ok ? 'success' : 'warning');
+      return { ok, message: res.message };
+    } finally {
+      setAppforgeBusy(false);
+    }
+  }, [isOnline, pushToast]);
+
+  const activateTrial7Days = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (!isOnline) {
+      return { ok: false, message: 'Connexion Internet requise pour démarrer l’essai 7 jours.' };
+    }
+    setAppforgeBusy(true);
+    try {
+      const next = await appforgeStartTrial();
+      setAppforgeEntitlement(next);
+      const expLabel = next.expiresAt ? new Date(next.expiresAt).toLocaleDateString('fr-FR') : '7 jours';
+      const msg = `Essai gratuit 7 jours activé jusqu’au ${expLabel}.`;
+      setAgency((prev) => ({
+        ...prev,
+        v3LicenseEnabled: true,
+        v3LicensePlan: 'trial_7d',
+        v3TrialStartedAt: next.startedAt || todayISO(),
+        v3LicenseExpiresAt: next.expiresAt || '',
+        v3CloudSyncEnabled: prev.v3CloudSyncEnabled ?? false,
+      }));
+      setWorkspaceMode('cloudflare');
+      try {
+        localStorage.setItem(MODE_KEY, 'cloudflare');
+      } catch {
+        // ignore
+      }
+      await appendLog('LICENCE_ESSAI', 'agency', 'main', msg);
+      pushToast(msg, 'success');
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de l’activation de l’essai.';
+      pushToast(msg, 'error');
+      return { ok: false, message: msg };
+    } finally {
+      setAppforgeBusy(false);
+    }
+  }, [isOnline, appendLog, pushToast]);
 
   const activateLicenseKey = useCallback(
     async (rawKey: string): Promise<{ ok: boolean; message: string }> => {
-      const key = rawKey.trim().toUpperCase();
-      if (!isValidV3LicenseKey(key)) {
-        return {
-          ok: false,
-          message: 'Format invalide. Exemple attendu : RML-MF3-M2026-8841 (mensuel) ou RML-MF3-A2026-9902 (annuel).',
-        };
+      if (!isOnline) {
+        return { ok: false, message: 'Connexion Internet requise pour activer votre clé de licence.' };
       }
-      const durationDays = inferLicenseDurationDays(key);
-      const start = todayISO();
-      const expires = addDaysISO(start, durationDays);
-      const plan: AgencySettings['v3LicensePlan'] =
-        durationDays >= 365 ? 'annual' : durationDays <= 7 ? 'trial_7d' : 'monthly';
-      const updated: AgencySettings = {
-        ...agency,
-        v3LicenseEnabled: true,
-        v3LicenseKey: key,
-        v3LicensePlan: plan,
-        v3LicenseExpiresAt: expires,
-        v3CloudSyncEnabled: true,
-      };
-      await saveAgencySettings(updated);
-      await appendLog('LICENCE_ACTIVEE', 'agency', 'main', `Licence ${plan} activée (${key}) jusqu'au ${expires}.`);
-      const msg = `Licence activée jusqu'au ${expires} (${durationDays} jours). Synchronisation Cloud débloquée.`;
-      pushToast(msg, 'success');
-      return { ok: true, message: msg };
+      setAppforgeBusy(true);
+      try {
+        const next = await appforgeActivateLicense(rawKey);
+        setAppforgeEntitlement(next);
+        const expLabel = next.expiresAt ? new Date(next.expiresAt).toLocaleDateString('fr-FR') : 'illimité';
+        const msg = `Licence activée avec succès (${expLabel}).`;
+        setAgency((prev) => ({
+          ...prev,
+          v3LicenseEnabled: true,
+          v3LicensePlan: next.ownerMaster ? 'annual' : 'monthly',
+          v3LicenseExpiresAt: next.expiresAt || '',
+          v3CloudSyncEnabled: prev.v3CloudSyncEnabled ?? false,
+        }));
+        setWorkspaceMode('cloudflare');
+        try {
+          localStorage.setItem(MODE_KEY, 'cloudflare');
+        } catch {
+          // ignore
+        }
+        await appendLog('LICENCE_ACTIVEE', 'agency', 'main', msg);
+        pushToast(msg, 'success');
+        return { ok: true, message: msg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Code de licence refusé.';
+        pushToast(msg, 'error');
+        return { ok: false, message: msg };
+      } finally {
+        setAppforgeBusy(false);
+      }
     },
-    [agency, saveAgencySettings, appendLog, pushToast]
+    [isOnline, appendLog, pushToast]
   );
 
   const deactivateLicense = useCallback(async () => {
-    const updated: AgencySettings = {
-      ...agency,
+    const next = resetEntitlement(true);
+    setAppforgeEntitlement(next);
+    setAgency((prev) => ({
+      ...prev,
       v3LicensePlan: 'none',
       v3LicenseKey: '',
       v3TrialStartedAt: '',
       v3LicenseExpiresAt: '',
       v3CloudSyncEnabled: false,
-    };
-    await saveAgencySettings(updated);
-    pushToast('Licence réinitialisée. Synchronisation Google masquée.', 'info');
-  }, [agency, saveAgencySettings, pushToast]);
+    }));
+    pushToast('Licence retirée de cet appareil (données locales conservées).', 'info');
+  }, [pushToast]);
 
   const updateMaintenanceCategories = useCallback(
     async (categories: string[]) => {
       const clean = Array.from(new Set(categories.map((c) => c.trim()).filter(Boolean)));
       if (clean.length === 0) return;
       await saveAgencySettings({ ...agency, maintenanceCategories: clean });
-      pushToast('Catégories de maintenance mises à jour.', 'success');
     },
-    [agency, saveAgencySettings, pushToast]
+    [agency, saveAgencySettings]
   );
 
   const value: AppContextValue = {
-    authReady,
-    user,
-    profile,
+    authReady: true,
     workspaceMode,
-    isAdmin,
+    isAdmin: true,
     isOnline,
     browserOnline,
     simulatedOffline,
     setSimulatedOffline,
     isSyncing,
-    hasFirestorePendingWrites,
     lastSyncedAt,
     deviceId,
-    authError,
+    userDisplayName: agency.name || 'Gérant',
+    staffList: [],
     agency,
     vehicles,
     clients,
+    drivers,
+    driverPayments,
     reservations,
     payments,
     maintenance,
     expenses,
     auditLogs,
-    staffList,
     pendingMutations,
     conflicts,
     provisionalInvoices,
+    expiryAlerts,
     toasts,
     pushToast,
     dismissToast,
-    signInWithGoogle,
     enterLocalMode,
+    enterCloudMode,
     logout,
     seedSampleData,
+    clearDemoData,
     syncNow,
-    migrateLocalToFirebase,
     saveVehicle,
     deleteVehicle,
     saveClient,
     deleteClient,
+    saveDriver,
+    deleteDriver,
+    addDriverPayment,
+    deleteDriverPayment,
     saveReservation,
     deleteReservation,
     addPayment,
@@ -1413,6 +1587,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upgradeProvisionalInvoices,
     resolveReservationConflict,
     markConflictResolved,
+    appforgeEntitlement,
+    appforgeBusy,
+    verifyAppForgeStatus,
+    compareLocalWithCloud,
+    pushAppForgeSnapshot,
+    pullAppForgeSnapshot,
+    autoSyncPausedReason,
+    clearAutoSyncPause,
+    restorePoints,
+    backupFolderName,
+    lastLocalBackupAt,
+    createManualLocalBackup,
+    restoreFromRestorePoint,
+    deleteRestorePoint,
+    downloadRestorePoint,
+    importJsonBackup,
+    chooseBackupFolder,
+    disconnectBackupFolder,
     licenseInfo,
     activateTrial7Days,
     activateLicenseKey,

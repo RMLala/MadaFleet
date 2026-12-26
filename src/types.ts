@@ -81,6 +81,7 @@ export interface Reservation {
   startDate: string;
   endDate: string;
   withDriver: boolean;
+  driverId?: string;
   driverName?: string;
   dailyRate: number;
   driverRate: number;
@@ -205,6 +206,32 @@ export interface Expense {
   createdAt: string;
 }
 
+export type DriverStatus = 'actif' | 'inactif' | 'conge';
+
+export interface Driver {
+  id: string;
+  fullName: string;
+  phone: string;
+  licenseNumber?: string;
+  licenseExpiry?: string;
+  dailyPrimeRate: number;
+  status: DriverStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DriverPayment {
+  id: string;
+  driverId: string;
+  amount: number;
+  date: string;
+  method: PaymentMethod;
+  label: string;
+  notes?: string;
+  createdAt: string;
+}
+
 export type LicensePlan = 'none' | 'trial_7d' | 'monthly' | 'annual';
 export type LicenseStatus = 'unlicensed' | 'trial' | 'active' | 'expired';
 
@@ -226,6 +253,9 @@ export interface AgencySettings {
   invoicePrefix: string;
   contractTerms: string;
   maintenanceCategories: string[];
+  alertLeadDays?: number;
+  notificationsEnabled?: boolean;
+  autoLocalBackupEnabled?: boolean;
   v3LicenseEnabled: boolean;
   v3LicenseKey?: string;
   v3LicensePlan: LicensePlan;
@@ -270,6 +300,7 @@ export type AppRoute =
   | 'dashboard'
   | 'vehicles'
   | 'clients'
+  | 'drivers'
   | 'reservations'
   | 'payments'
   | 'documents'
@@ -279,7 +310,7 @@ export type AppRoute =
   | 'settings'
   | 'guide';
 
-export type WorkspaceMode = 'firebase' | 'local';
+export type WorkspaceMode = 'cloudflare' | 'local';
 
 export const ASSET_IMAGES = {
   hero: '/src/assets/images/hero_madagascar_fleet_1798294856804.jpg',
@@ -303,8 +334,5 @@ export const DEFAULT_MAINTENANCE_CATEGORIES = [
 
 export const APP_IDENTIFIERS = {
   androidPackageId: 'mg.rmlala.madafleet',
-  firebaseProjectId: 'savvy-depth-0k6n5',
-  firebaseWebAppId: '1:680266785829:web:c1469dce11b60742e30bcc',
-  firestoreDatabaseId: 'ai-studio-cff109af-b1c6-414f-ac5e-903a6a328bb9',
-  appletId: 'cff109af-b1c6-414f-ac5e-903a6a328bb9',
+  appName: 'MadaFleet',
 } as const;
