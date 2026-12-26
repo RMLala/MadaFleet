@@ -374,7 +374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // ignore
     }
-    return 'local';
+    return null;
   });
 
   const [browserOnline, setBrowserOnline] = useState(

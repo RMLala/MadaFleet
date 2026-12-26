@@ -333,7 +333,7 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           2 · Cash-Flow & Trésorerie réelle
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-stretch">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
           <KpiCard
             compact
             label="Encaissements"

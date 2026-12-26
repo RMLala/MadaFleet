@@ -527,26 +527,26 @@ export const ReservationsView: React.FC<Props> = ({
 
       {/* Totals Summary Bar */}
       {filtered.length > 0 && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-          <div>
-            <div className="text-slate-500">Total HT ({filtered.length})</div>
-            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.ht)}</div>
+        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+          <div className="min-w-0">
+            <div className="text-slate-500 truncate">Total HT ({filtered.length})</div>
+            <div className="font-semibold text-slate-900 tabular-nums whitespace-nowrap mt-0.5">{formatAr(summaryTotals.ht)}</div>
           </div>
-          <div>
-            <div className="text-slate-500">TVA cumulée</div>
-            <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.tva)}</div>
+          <div className="min-w-0">
+            <div className="text-slate-500 truncate">TVA cumulée</div>
+            <div className="font-semibold text-slate-900 tabular-nums whitespace-nowrap mt-0.5">{formatAr(summaryTotals.tva)}</div>
           </div>
-          <div>
-            <div className="text-slate-500">Total TTC</div>
-            <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">{formatAr(summaryTotals.ttc)}</div>
+          <div className="min-w-0">
+            <div className="text-slate-500 truncate">Total TTC</div>
+            <div className="font-bold text-slate-900 tabular-nums whitespace-nowrap mt-0.5">{formatAr(summaryTotals.ttc)}</div>
           </div>
-          <div>
-            <div className="text-slate-500">Encaissé</div>
-            <div className="font-mono font-semibold text-[#0D6E5E] tabular-nums mt-0.5">{formatAr(summaryTotals.paid)}</div>
+          <div className="min-w-0">
+            <div className="text-slate-500 truncate">Encaissé</div>
+            <div className="font-semibold text-[#0D6E5E] tabular-nums whitespace-nowrap mt-0.5">{formatAr(summaryTotals.paid)}</div>
           </div>
-          <div>
-            <div className="text-slate-500">Reste dû</div>
-            <div className={`font-mono font-semibold tabular-nums mt-0.5 ${summaryTotals.due > 0 ? 'text-amber-700' : 'text-[#0D6E5E]'}`}>
+          <div className="min-w-0">
+            <div className="text-slate-500 truncate">Reste dû</div>
+            <div className={`font-semibold tabular-nums whitespace-nowrap mt-0.5 ${summaryTotals.due > 0 ? 'text-amber-700' : 'text-[#0D6E5E]'}`}>
               {formatAr(summaryTotals.due)}
             </div>
           </div>

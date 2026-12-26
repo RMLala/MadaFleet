@@ -57,7 +57,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
     title: 'Exploitation',
     items: [
-      { id: 'reservations', label: 'Réservations', shortLabel: 'Résas', icon: ClipboardList },
+      { id: 'reservations', label: 'Réservations', shortLabel: 'Réservations', icon: ClipboardList },
       { id: 'vehicles', label: 'Flotte', shortLabel: 'Flotte', icon: Car },
       { id: 'clients', label: 'Clients', shortLabel: 'Clients', icon: Users },
       { id: 'drivers', label: 'Chauffeurs & Primes', shortLabel: 'Chauffeurs', icon: UserCheck },
@@ -123,9 +123,11 @@ const AppShell: React.FC = () => {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#0D6E5E] text-white flex items-center justify-center font-bold text-base shrink-0">
-            M
-          </div>
+          <img
+            src="/pwa-192x192.png"
+            alt="MadaFleet"
+            className="w-9 h-9 rounded-lg object-cover shrink-0 shadow-xs"
+          />
           <div className="min-w-0">
             <div className="font-display font-bold text-base text-slate-900 truncate">MadaFleet</div>
             <div className="text-[11px] text-slate-500 truncate">{agency.name}</div>
@@ -219,9 +221,11 @@ const AppShell: React.FC = () => {
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         <header className="lg:hidden sticky top-0 z-30 h-13 px-4 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center justify-between gap-3 pt-safe">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-md bg-[#0D6E5E] text-white flex items-center justify-center font-bold text-sm shrink-0">
-              M
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="MadaFleet"
+              className="w-8 h-8 rounded-lg object-cover shrink-0"
+            />
             <span className="font-display font-bold text-sm text-slate-900 truncate">MadaFleet</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -350,7 +354,7 @@ const AppShell: React.FC = () => {
         <div className="grid grid-cols-5 h-15">
           {([
             { id: 'dashboard', label: 'Tableau', icon: LayoutDashboard },
-            { id: 'reservations', label: 'Résas', icon: ClipboardList },
+            { id: 'reservations', label: 'Réservations', icon: ClipboardList },
             { id: 'planning', label: 'Planning', icon: Calendar },
             { id: 'finance', label: 'Finance', icon: TrendingUp },
           ] as const).map((tab) => {
@@ -361,12 +365,14 @@ const AppShell: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => navigate(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-0.5 px-0.5 min-w-0 min-h-[44px] cursor-pointer ${
                   active ? 'text-[#0D6E5E]' : 'text-slate-500'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-medium whitespace-nowrap">{tab.label}</span>
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] font-medium tracking-tight whitespace-nowrap truncate max-w-full">
+                  {tab.label}
+                </span>
               </button>
             );
           })}

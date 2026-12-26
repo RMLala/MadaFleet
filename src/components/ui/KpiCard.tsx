@@ -94,15 +94,26 @@ export const KpiCard: React.FC<KpiCardProps> = ({
 
       {/* Middle row: guaranteed single-line aligned figure */}
       <div
-        className={`mt-2 ${
-          compact ? 'text-base sm:text-lg' : 'text-lg sm:text-xl xl:text-[22px]'
-        } font-bold font-mono tabular-nums tracking-tight whitespace-nowrap ${toneClass}`}
+        className={`mt-2 min-w-0 ${
+          value.length >= 14
+            ? compact
+              ? 'text-sm sm:text-[15px]'
+              : 'text-[15px] sm:text-base xl:text-[17px]'
+            : value.length >= 11
+            ? compact
+              ? 'text-[15px] sm:text-base'
+              : 'text-base sm:text-[17px] xl:text-[19px]'
+            : compact
+            ? 'text-base sm:text-lg'
+            : 'text-lg sm:text-xl xl:text-[21px]'
+        } font-bold tabular-nums tracking-tight whitespace-nowrap truncate ${toneClass}`}
+        title={value}
       >
         {value}
       </div>
 
       {/* Bottom row: consistent baseline */}
-      <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 truncate min-h-[16px]">
+      <div className="mt-1.5 text-[11px] sm:text-xs text-slate-500 whitespace-nowrap truncate min-h-[16px]">
         {subtext || '\u00A0'}
       </div>
     </div>

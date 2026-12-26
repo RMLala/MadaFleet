@@ -53,9 +53,11 @@ export const LoginScreen: React.FC = () => {
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/20" />
         <div className="relative z-10 flex flex-col justify-between p-12 text-white w-full">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#0D6E5E] flex items-center justify-center font-bold text-lg tracking-tight">
-              M
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="MadaFleet"
+              className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-sm ring-1 ring-white/20"
+            />
             <span className="text-xl font-bold tracking-tight font-display">MadaFleet</span>
           </div>
 
@@ -88,9 +90,11 @@ export const LoginScreen: React.FC = () => {
       <div className="lg:col-span-5 flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md space-y-6">
           <div className="lg:hidden flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#0D6E5E] text-white flex items-center justify-center font-bold text-lg">
-              M
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="MadaFleet"
+              className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-xs"
+            />
             <div>
               <div className="text-lg font-bold tracking-tight text-slate-900">MadaFleet</div>
               <div className="text-xs text-slate-500">Gestion de location · Madagascar</div>
