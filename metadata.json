@@ -1,0 +1,6 @@
+{
+  "name": "MadaFleet",
+  "description": "Application offline-first de gestion d'agence de location de voitures à Madagascar (Ariary, français, contrats signés, factures PDF et synchronisation Firebase).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

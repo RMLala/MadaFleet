@@ -1,0 +1,566 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global hardened helper primitives
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'lalainaadclick@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.role == 'gerant' &&
+        get(userDocPath(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isStaff() {
+      return isBootstrapAdmin() || (
+        isVerified() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.active == true &&
+        get(userDocPath(request.auth.uid)).data.role in ['gerant', 'agent']
+      );
+    }
+
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNum(data, key, minVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal);
+    }
+
+    // ------------------------------------------------------------------
+    // Validation blueprints
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'deviceId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'deviceId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['gerant', 'agent']
+        && data.active is bool
+        && data.deviceId is string && data.deviceId.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgencySettings(data) {
+      return data.keys().hasAll(['name', 'nif', 'stat', 'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms', 'v3LicenseEnabled', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'tagline', 'address', 'city', 'phone', 'email', 'nif', 'stat', 'rcs', 'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms', 'v3LicenseEnabled', 'v3LicenseKey', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && isOptionalStr(data, 'tagline', 180)
+        && isOptionalStr(data, 'address', 240)
+        && isOptionalStr(data, 'city', 80)
+        && isOptionalStr(data, 'phone', 60)
+        && isOptionalStr(data, 'email', 180)
+        && data.nif is string && data.nif.size() <= 60
+        && data.stat is string && data.stat.size() <= 60
+        && isOptionalStr(data, 'rcs', 80)
+        && data.currency == 'MGA'
+        && data.lateFeePerHour is number && data.lateFeePerHour >= 0
+        && data.fuelMissingFee is number && data.fuelMissingFee >= 0
+        && data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16
+        && data.contractTerms is string && data.contractTerms.size() <= 8000
+        && data.v3LicenseEnabled is bool
+        && isOptionalStr(data, 'v3LicenseKey', 120)
+        && data.v3CloudSyncEnabled is bool
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['year', 'seq', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['year', 'seq', 'updatedBy', 'updatedAt'])
+        && data.year is number && data.year >= 2024 && data.year <= 2100
+        && data.seq is number && data.seq >= 1
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['id', 'brand', 'model', 'year', 'plate', 'category', 'dailyRate', 'driverRate', 'depositAmount', 'mileage', 'insuranceExpiry', 'inspectionExpiry', 'status', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'brand', 'model', 'year', 'plate', 'category', 'transmission', 'fuelType', 'seats', 'color', 'dailyRate', 'driverRate', 'depositAmount', 'mileage', 'nextServiceMileage', 'insuranceExpiry', 'inspectionExpiry', 'status', 'photoUrl', 'notes', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 80
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 100
+        && data.year is number && data.year >= 1980 && data.year <= 2100
+        && data.plate is string && data.plate.size() >= 2 && data.plate.size() <= 32
+        && data.category in ['4x4', 'SUV', 'Berline', 'Minibus', 'Citadine', 'Pick-up']
+        && (!( 'transmission' in data) || data.transmission in ['Manuelle', 'Automatique'])
+        && (!( 'fuelType' in data) || data.fuelType in ['Diesel', 'Essence', 'Hybride'])
+        && isOptionalNum(data, 'seats', 1)
+        && isOptionalStr(data, 'color', 40)
+        && data.dailyRate is number && data.dailyRate >= 0
+        && data.driverRate is number && data.driverRate >= 0
+        && data.depositAmount is number && data.depositAmount >= 0
+        && data.mileage is number && data.mileage >= 0
+        && isOptionalNum(data, 'nextServiceMileage', 0)
+        && data.insuranceExpiry is string && data.insuranceExpiry.size() <= 20
+        && data.inspectionExpiry is string && data.inspectionExpiry.size() <= 20
+        && data.status in ['disponible', 'loue', 'maintenance', 'archive']
+        && isOptionalStr(data, 'photoUrl', 180000)
+        && isOptionalStr(data, 'notes', 1200)
+        && data.archived is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.version is number && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['id', 'fullName', 'phone', 'idType', 'idNumber', 'status', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'fullName', 'phone', 'email', 'address', 'idType', 'idNumber', 'licenseNumber', 'licenseExpiry', 'status', 'notes', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 50
+        && isOptionalStr(data, 'email', 180)
+        && isOptionalStr(data, 'address', 240)
+        && data.idType in ['CIN', 'Passeport']
+        && data.idNumber is string && data.idNumber.size() >= 1 && data.idNumber.size() <= 60
+        && isOptionalStr(data, 'licenseNumber', 60)
+        && isOptionalStr(data, 'licenseExpiry', 20)
+        && data.status in ['actif', 'surveille', 'archive']
+        && isOptionalStr(data, 'notes', 1200)
+        && data.archived is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.version is number && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll(['id', 'code', 'vehicleId', 'clientId', 'startDate', 'endDate', 'withDriver', 'dailyRate', 'driverRate', 'depositExpected', 'totalAmount', 'status', 'contractSigned', 'invoiceStatus', 'conflictStatus', 'deviceId', 'clientMutationId', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'vehicleId', 'clientId', 'startDate', 'endDate', 'withDriver', 'driverName', 'dailyRate', 'driverRate', 'depositExpected', 'subtotal', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee', 'discount', 'totalAmount', 'status', 'checkoutKm', 'checkoutFuel', 'checkoutNotes', 'checkoutDate', 'checkinKm', 'checkinFuel', 'checkinNotes', 'checkinDate', 'contractSigned', 'clientSignature', 'agentSignature', 'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'conflictStatus', 'conflictNote', 'deviceId', 'clientMutationId', 'archived', 'createdBy', 'updatedBy', 'version', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && isValidId(data.vehicleId)
+        && isValidId(data.clientId)
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() <= 20
+        && data.withDriver is bool
+        && isOptionalStr(data, 'driverName', 120)
+        && data.dailyRate is number && data.dailyRate >= 0
+        && data.driverRate is number && data.driverRate >= 0
+        && data.depositExpected is number && data.depositExpected >= 0
+        && isOptionalNum(data, 'subtotal', 0)
+        && isOptionalNum(data, 'extensionDays', 0)
+        && isOptionalNum(data, 'extensionFee', 0)
+        && isOptionalNum(data, 'lateHours', 0)
+        && isOptionalNum(data, 'lateFee', 0)
+        && isOptionalNum(data, 'fuelFee', 0)
+        && isOptionalNum(data, 'damageFee', 0)
+        && isOptionalNum(data, 'discount', 0)
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.status in ['confirmee', 'en_cours', 'terminee', 'annulee']
+        && isOptionalNum(data, 'checkoutKm', 0)
+        && isOptionalStr(data, 'checkoutFuel', 20)
+        && isOptionalStr(data, 'checkoutNotes', 1200)
+        && isOptionalStr(data, 'checkoutDate', 40)
+        && isOptionalNum(data, 'checkinKm', 0)
+        && isOptionalStr(data, 'checkinFuel', 20)
+        && isOptionalStr(data, 'checkinNotes', 1200)
+        && isOptionalStr(data, 'checkinDate', 40)
+        && data.contractSigned is bool
+        && isOptionalStr(data, 'clientSignature', 60000)
+        && isOptionalStr(data, 'agentSignature', 60000)
+        && isOptionalStr(data, 'contractTermsSnapshot', 8000)
+        && isOptionalStr(data, 'invoiceNumber', 60)
+        && isOptionalStr(data, 'provisionalInvoiceNumber', 60)
+        && data.invoiceStatus in ['aucune', 'provisoire', 'officielle']
+        && isOptionalStr(data, 'invoiceIssuedAt', 40)
+        && data.conflictStatus in ['aucun', 'detecte', 'resolu']
+        && isOptionalStr(data, 'conflictNote', 500)
+        && data.deviceId is string && data.deviceId.size() <= 64
+        && data.clientMutationId is string && data.clientMutationId.size() <= 128
+        && data.archived is bool
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.version is number && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'reservationId', 'type', 'method', 'amount', 'date', 'clientMutationId', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'reservationId', 'clientId', 'type', 'method', 'amount', 'date', 'reference', 'notes', 'clientMutationId', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.reservationId)
+        && isOptionalStr(data, 'clientId', 128)
+        && data.type in ['acompte', 'solde', 'caution', 'remboursement_caution', 'remboursement', 'frais']
+        && data.method in ['especes', 'mvola', 'orange_money', 'airtel_money', 'virement']
+        && data.amount is number && data.amount > 0
+        && data.date is string && data.date.size() <= 20
+        && isOptionalStr(data, 'reference', 100)
+        && isOptionalStr(data, 'notes', 600)
+        && data.clientMutationId is string && data.clientMutationId.size() <= 128
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMaintenance(data) {
+      return data.keys().hasAll(['id', 'vehicleId', 'title', 'category', 'startDate', 'endDate', 'cost', 'blockVehicle', 'status', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'vehicleId', 'title', 'category', 'provider', 'startDate', 'endDate', 'cost', 'mileageAtService', 'blockVehicle', 'status', 'notes', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.vehicleId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['vidange', 'pneus', 'freins', 'mecanique', 'carrosserie', 'visite_technique', 'assurance', 'autre']
+        && isOptionalStr(data, 'provider', 120)
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() <= 20
+        && data.cost is number && data.cost >= 0
+        && isOptionalNum(data, 'mileageAtService', 0)
+        && data.blockVehicle is bool
+        && data.status in ['planifiee', 'en_cours', 'terminee']
+        && isOptionalStr(data, 'notes', 1000)
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['id', 'label', 'category', 'amount', 'date', 'method', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'notes', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
+        && data.category in ['carburant', 'entretien', 'assurance', 'salaire_chauffeur', 'loyer', 'marketing', 'taxe', 'autre']
+        && data.amount is number && data.amount > 0
+        && data.date is string && data.date.size() <= 20
+        && data.method in ['especes', 'mvola', 'orange_money', 'airtel_money', 'virement']
+        && isOptionalStr(data, 'vehicleId', 128)
+        && isOptionalStr(data, 'notes', 600)
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'entityType', 'entityId', 'message', 'deviceId', 'actorUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'action', 'entityType', 'entityId', 'message', 'deviceId', 'actorUid', 'createdAt'])
+        && isValidId(data.id)
+        && data.action is string && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() <= 60
+        && data.entityId is string && data.entityId.size() <= 128
+        && data.message is string && data.message.size() <= 500
+        && data.deviceId is string && data.deviceId.size() <= 64
+        && data.actorUid is string && data.actorUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Connection check document (startup ping only)
+    // ------------------------------------------------------------------
+    match /test/{docId} {
+      allow get: if isSignedIn();
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{uid} — Staff profiles & RBAC
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrapAdmin() && request.auth.uid == uid && incoming().role == 'gerant' && incoming().active == true) ||
+          (isAdmin()) ||
+          (request.auth.uid == uid && incoming().role == 'agent' && incoming().active == false)
+        );
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'deviceId', 'updatedAt'])) ||
+          (request.auth.uid == uid && incoming().role == existing().role && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'deviceId', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // /agencies/{agencyId} — Agency settings, NIF/STAT, terms, V3 license
+    // ------------------------------------------------------------------
+    match /agencies/{agencyId} {
+      allow get: if isValidId(agencyId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isAdmin()
+        && isValidId(agencyId)
+        && isValidAgencySettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(agencyId)
+        && isValidAgencySettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'address', 'city', 'phone', 'email', 'nif', 'stat', 'rcs',
+          'currency', 'lateFeePerHour', 'fuelMissingFee', 'invoicePrefix', 'contractTerms',
+          'v3LicenseEnabled', 'v3LicenseKey', 'v3CloudSyncEnabled', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /counters/{counterId} — Monotonic atomic invoice counters
+    // ------------------------------------------------------------------
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isStaff();
+      allow create: if isStaff()
+        && isValidId(counterId)
+        && isValidCounter(incoming())
+        && incoming().seq == 1
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(counterId)
+        && isValidCounter(incoming())
+        && incoming().year == existing().year
+        && incoming().seq == existing().seq + 1
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /vehicles/{vehicleId}
+    // ------------------------------------------------------------------
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().id == vehicleId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'brand', 'model', 'year', 'plate', 'category', 'transmission', 'fuelType', 'seats', 'color',
+            'dailyRate', 'driverRate', 'depositAmount', 'mileage', 'nextServiceMileage',
+            'insuranceExpiry', 'inspectionExpiry', 'status', 'photoUrl', 'notes', 'archived',
+            'updatedBy', 'version', 'updatedAt'
+          ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['mileage', 'status', 'notes', 'updatedBy', 'version', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // ------------------------------------------------------------------
+    // /clients/{clientId} — PII restricted strictly to verified active staff
+    // ------------------------------------------------------------------
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().id == clientId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'phone', 'email', 'address', 'idType', 'idNumber',
+          'licenseNumber', 'licenseExpiry', 'status', 'notes', 'archived',
+          'updatedBy', 'version', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(clientId);
+    }
+
+    // ------------------------------------------------------------------
+    // /reservations/{reservationId}
+    // ------------------------------------------------------------------
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(reservationId)
+        && isValidReservation(incoming())
+        && incoming().id == reservationId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(reservationId)
+        && isValidReservation(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().clientMutationId == existing().clientMutationId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().status in ['confirmee', 'en_cours'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'startDate', 'endDate', 'withDriver', 'driverName', 'dailyRate', 'driverRate',
+            'subtotal', 'extensionDays', 'extensionFee', 'lateHours', 'lateFee', 'fuelFee', 'damageFee',
+            'discount', 'totalAmount', 'status', 'checkoutKm', 'checkoutFuel', 'checkoutNotes', 'checkoutDate',
+            'checkinKm', 'checkinFuel', 'checkinNotes', 'checkinDate', 'contractSigned', 'clientSignature',
+            'agentSignature', 'contractTermsSnapshot', 'invoiceNumber', 'provisionalInvoiceNumber',
+            'invoiceStatus', 'invoiceIssuedAt', 'conflictStatus', 'conflictNote', 'archived',
+            'updatedBy', 'version', 'updatedAt'
+          ])) ||
+          (existing().status in ['terminee', 'annulee'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'invoiceNumber', 'invoiceStatus', 'invoiceIssuedAt', 'archived', 'conflictStatus', 'conflictNote',
+            'updatedBy', 'version', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(reservationId);
+    }
+
+    // ------------------------------------------------------------------
+    // /payments/{paymentId}
+    // ------------------------------------------------------------------
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reference', 'notes', 'method', 'date']);
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // ------------------------------------------------------------------
+    // /maintenance/{maintenanceId}
+    // ------------------------------------------------------------------
+    match /maintenance/{maintenanceId} {
+      allow get: if isValidId(maintenanceId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(maintenanceId)
+        && isValidMaintenance(incoming())
+        && incoming().id == maintenanceId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(maintenanceId)
+        && isValidMaintenance(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'provider', 'startDate', 'endDate', 'cost',
+          'mileageAtService', 'blockVehicle', 'status', 'notes', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(maintenanceId);
+    }
+
+    // ------------------------------------------------------------------
+    // /expenses/{expenseId}
+    // ------------------------------------------------------------------
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().id == expenseId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'category', 'amount', 'date', 'method', 'vehicleId', 'notes'
+        ]);
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    // ------------------------------------------------------------------
+    // /auditLogs/{logId} — Immutable append-only audit trail
+    // ------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
