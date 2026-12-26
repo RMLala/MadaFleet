@@ -41,11 +41,13 @@ Dans **GitHub → Organization `RMLala` → Settings → Secrets and variables �
 
 ---
 
-## 4. Alignement avec le workflow gagnant `GPSFam_AI`
+## 4. Alignement & corrections définitives du workflow (`51986167361`)
 
-1. **Node.js 22** (sans `cache: 'npm'`, compatible `bun.lock`).
-2. **Java 21 (Temurin)** avec **`cache: 'gradle'`**.
-3. **Android SDK (`setup-android` + `platform-tools` puis `sdkmanager --licenses` + `platforms;android-36` + `build-tools;36.0.0`)**.
-4. **Groupe `concurrency:`** pour éviter les builds concurrents inutiles.
-5. **Capacitor Filesystem** + permissions `POST_NOTIFICATIONS`, `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="29"`), `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`), `requestLegacyExternalStorage="true"` pour la sauvegarde automatique dans `Download/backup`.
-6. **Signature V1 + V2 + V3**, vérification `apksigner verify` et suppression systématique de `release-key.jks` (`if: always()`).
+1. **Node.js 22** (sans `cache: 'npm'`, compatible `bun.lock`) — validé au run `51986167361`.
+2. **Java 21 (Temurin)** **sans `cache: 'gradle'`** — c’était la cause exacte de l’échec à l’étape 4 (`51986167361`) car le dossier `android/` est généré dynamiquement à l’étape 10.
+3. **Android SDK (`setup-android` + `platform-tools`, puis `(yes || true) | sdkmanager --licenses` + API 36 & Build Tools 36)**.
+4. **`android.suppressUnsupportedCompileSdk=36`** dans `gradle.properties` pour éviter tout blocage AGP 8.7.
+5. **`capacitor.config.json`** (au lieu de `.ts`) pour éliminer tout risque d’erreur ESM/TypeScript lors de `npx cap add android`.
+6. **Génération d’icônes compatible Ubuntu 24.04 (PEP 668)** (`--break-system-packages` / `python3-pil`).
+7. **Patch XML propre d’`AndroidManifest.xml`** (via Python `ElementTree`) pour `POST_NOTIFICATIONS`, `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="29"`), `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) et `requestLegacyExternalStorage="true"`.
+8. **Signature V1 + V2 + V3**, vérification `apksigner verify` et suppression systématique de `release-key.jks` (`if: always()`).

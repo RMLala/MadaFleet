@@ -41,21 +41,19 @@ jobs:
       - name: Checkout du dépôt
         uses: actions/checkout@v4
 
-      # IMPORTANT: aligné sur GPSFam_AI (Node 22), SANS `cache: 'npm'`
-      # car MadaFleet utilise bun.lock et n'a pas de package-lock.json.
+      # Pas de `cache: 'npm'` car MadaFleet utilise bun.lock (sans package-lock.json)
       - name: Installer Node.js ${{ env.NODE_VERSION }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
 
+      # Pas de `cache: 'gradle'` car le dossier android/ est généré dynamiquement à l'étape 10
       - name: Installer Java ${{ env.JAVA_VERSION }} (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
-          cache: 'gradle'
 
-      # Pattern exact qui fait réussir GPSFam_AI : platform-tools puis sdkmanager
       - name: Configurer Android SDK (API ${{ env.COMPILE_SDK }})
         uses: android-actions/setup-android@v3
         with:
@@ -63,7 +61,7 @@ jobs:
 
       - name: Accepter les licences et installer SDK API 36 & Build Tools 36
         run: |
-          yes | sdkmanager --licenses >/dev/null
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Installer les dépendances web
@@ -111,13 +109,14 @@ jobs:
           EOF
 
           if [ -f android/gradle.properties ]; then
-            sed -i '/org.gradle.jvmargs/d' android/gradle.properties
+            sed -i '/org.gradle.jvmargs/d;/suppressUnsupportedCompileSdk/d' android/gradle.properties
           fi
           cat <<'EOF' >> android/gradle.properties
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -XX:+UseG1GC
           android.useAndroidX=true
           android.nonTransitiveRClass=true
           android.enableJetifier=false
+          android.suppressUnsupportedCompileSdk=36
           EOF
 
           cat <<'EOF' > android/app/compile-options-patch.gradle
@@ -147,7 +146,10 @@ jobs:
             exit 1
           fi
 
-          python3 -m pip install --quiet pillow
+          # Évite l'erreur PEP 668 d'Ubuntu 24.04 (externally-managed-environment)
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            python3 -m pip install --break-system-packages --quiet pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+          fi
 
           RES_DIR="android/app/src/main/res"
           python3 - <<PYEOF
@@ -213,25 +215,44 @@ jobs:
 
       - name: Permissions réseau, notifications et sauvegarde locale (Download/backup)
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.ACCESS_NETWORK_STATE" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.POST_NOTIFICATIONS" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.WRITE_EXTERNAL_STORAGE" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.READ_EXTERNAL_STORAGE" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" \/>\n    <application/' "$MANIFEST"
-          fi
-          if ! grep -q "requestLegacyExternalStorage" "$MANIFEST"; then
-            sed -i 's/<application /<application android:requestLegacyExternalStorage="true" /' "$MANIFEST"
-          fi
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID_NS)
+
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+
+          existing_perms = {
+              el.attrib.get(f"{{{ANDROID_NS}}}name")
+              for el in root.findall("uses-permission")
+          }
+
+          perms = [
+              ("android.permission.INTERNET", None),
+              ("android.permission.ACCESS_NETWORK_STATE", None),
+              ("android.permission.POST_NOTIFICATIONS", None),
+              ("android.permission.WRITE_EXTERNAL_STORAGE", "29"),
+              ("android.permission.READ_EXTERNAL_STORAGE", "32"),
+          ]
+
+          for name, max_sdk in perms:
+              if name not in existing_perms:
+                  attrib = {f"{{{ANDROID_NS}}}name": name}
+                  if max_sdk:
+                      attrib[f"{{{ANDROID_NS}}}maxSdkVersion"] = max_sdk
+                  el = ET.Element("uses-permission", attrib)
+                  root.insert(0, el)
+
+          app = root.find("application")
+          if app is not None:
+              app.set(f"{{{ANDROID_NS}}}requestLegacyExternalStorage", "true")
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          print("AndroidManifest.xml mis à jour proprement.")
+          PY
 
       - name: Vérifier et configurer la signature release (secrets organisation RMLala)
         env:
@@ -296,9 +317,10 @@ jobs:
       - name: Vérifier la signature APK (apksigner)
         if: env.IS_SIGNED == 'true'
         run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           test -s "$APK"
-          $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs "$APK"
+          "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Publier l'APK release en artifact
         uses: actions/upload-artifact@v4
