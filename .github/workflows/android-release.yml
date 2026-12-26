@@ -79,7 +79,8 @@ jobs:
 
       - name: Installer Capacitor (core, cli, android, filesystem)
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/filesystem@^7.0.0 --legacy-peer-deps
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 --legacy-peer-deps
+          npm install @capacitor/filesystem@^7.0.0 --legacy-peer-deps
 
       - name: Initialiser et synchroniser le projet Android
         run: |
@@ -94,11 +95,11 @@ jobs:
               minSdkVersion = 29
               compileSdkVersion = 36
               targetSdkVersion = 36
-              androidxActivityVersion = '1.10.1'
+              androidxActivityVersion = '1.9.2'
               androidxAppCompatVersion = '1.7.0'
               androidxCoordinatorLayoutVersion = '1.2.0'
               androidxCoreVersion = '1.15.0'
-              androidxFragmentVersion = '1.8.6'
+              androidxFragmentVersion = '1.8.4'
               coreSplashScreenVersion = '1.0.1'
               androidxWebkitVersion = '1.12.1'
               junitVersion = '4.13.2'

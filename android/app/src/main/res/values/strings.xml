@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MadaFleet</string>
+    <string name="title_activity_main">MadaFleet</string>
+    <string name="package_name">mg.rmlala.madafleet</string>
+    <string name="custom_url_scheme">mg.rmlala.madafleet</string>
+</resources>
