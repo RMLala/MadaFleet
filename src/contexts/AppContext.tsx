@@ -954,11 +954,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRestorePoints(removeRestorePoint(id));
   }, []);
 
-  const downloadRestorePoint = useCallback((id: string) => {
-    const target = restorePoints.find((p) => p.id === id);
-    if (!target) return;
-    downloadJsonBackup(target.payload, formatBackupFilename('madafleet-point'));
-  }, [restorePoints]);
+  const downloadRestorePoint = useCallback(
+    async (id: string) => {
+      const target = restorePoints.find((p) => p.id === id);
+      if (!target) return;
+      const res = await downloadJsonBackup(target.payload, formatBackupFilename('madafleet-point'));
+      if (res.ok) {
+        pushToast(
+          res.locationLabel
+            ? `Sauvegarde exportée : ${res.locationLabel}`
+            : 'Point de restauration téléchargé.',
+          'success'
+        );
+      }
+    },
+    [restorePoints, pushToast]
+  );
 
   const importJsonBackup = useCallback(
     async (payload: MadaFleetBackupPayload) => {
@@ -1242,12 +1253,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAt: input.createdAt || now,
         updatedAt: now,
       };
-      setReservations((prev) => (exists ? prev.map((x) => (x.id === next.id ? next : x)) : [next, ...prev]));
+      setReservations((prev) =>
+        prev.some((x) => x.id === next.id)
+          ? prev.map((x) => (x.id === next.id ? next : x))
+          : [next, ...prev]
+      );
+
+      // Synchronisation automatique du statut et du kilométrage du véhicule
+      const hasOtherActiveRental = reservations.some(
+        (r) => r.id !== next.id && !r.archived && r.vehicleId === next.vehicleId && r.status === 'en_cours'
+      );
+      const hasBlockingMaint = maintenance.some(
+        (m) => m.vehicleId === next.vehicleId && m.blockVehicle && m.status !== 'terminee'
+      );
+      setVehicles((prev) =>
+        prev.map((v) => {
+          if (v.id !== next.vehicleId || v.status === 'archive') return v;
+          const nextMileage = Math.max(v.mileage || 0, next.checkoutKm || 0, next.checkinKm || 0);
+          let nextStatus = v.status;
+          if (next.status === 'en_cours') {
+            nextStatus = 'loue';
+          } else if (next.status === 'terminee' || next.status === 'annulee') {
+            if (hasBlockingMaint) {
+              nextStatus = 'maintenance';
+            } else if (hasOtherActiveRental) {
+              nextStatus = 'loue';
+            } else if (v.status === 'loue') {
+              nextStatus = 'disponible';
+            }
+          }
+          if (nextStatus === v.status && nextMileage === v.mileage) return v;
+          return {
+            ...v,
+            status: nextStatus,
+            mileage: nextMileage,
+            updatedAt: now,
+          };
+        })
+      );
+
       await appendLog(exists ? 'RESA_MAJ' : 'RESA_AJOUT', 'reservation', next.id, `Dossier ${next.code}`);
       pushToast(exists ? `Réservation ${next.code} mise à jour.` : `Réservation ${next.code} enregistrée.`, 'success');
       markDirty();
     },
-    [reservations, deviceId, appendLog, pushToast, markDirty]
+    [reservations, maintenance, deviceId, appendLog, pushToast, markDirty]
   );
 
   const deleteReservation = useCallback(

@@ -9,6 +9,7 @@ import {
   formatAr,
   formatDateFR,
 } from './format';
+import { savePdfFile } from './nativeFiles';
 
 function addHeader(doc: jsPDF, agency: AgencySettings, title: string, docNumber: string) {
   doc.setFillColor(13, 110, 94);
@@ -364,8 +365,21 @@ export function buildContractPdfDoc(params: {
   y += 5;
 
   const days = daysBetweenInclusive(reservation.startDate, reservation.endDate);
+  const hasReturnInfo = reservation.checkinKm !== undefined || Boolean(reservation.checkinFuel);
+  const checkoutNoteLine = reservation.checkoutNotes
+    ? doc.splitTextToSize(`État départ : ${reservation.checkoutNotes}`, 174).slice(0, 2)
+    : [];
+  const checkinNoteLine = reservation.checkinNotes
+    ? doc.splitTextToSize(`Observations retour : ${reservation.checkinNotes}`, 174).slice(0, 2)
+    : [];
+  const extraRowsHeight =
+    (hasReturnInfo ? 5.5 : 0) +
+    checkoutNoteLine.length * 4.2 +
+    checkinNoteLine.length * 4.2;
+  const boxHeight = 27 + extraRowsHeight;
+
   doc.setFillColor(255, 255, 255);
-  doc.rect(14, y, 182, 27, 'FD');
+  doc.rect(14, y, 182, boxHeight, 'FD');
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(8.7);
   doc.setFont('helvetica', 'bold');
@@ -389,7 +403,27 @@ export function buildContractPdfDoc(params: {
   );
   doc.text(`Caution exigée : ${formatAr(reservation.depositExpected)}`, 112, y + 23.5);
 
-  y += 35;
+  let rowY = y + 29;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.1);
+  doc.setTextColor(51, 65, 85);
+  if (hasReturnInfo) {
+    doc.text(
+      `Km retour : ${reservation.checkinKm ?? '—'} km · Carburant retour : ${reservation.checkinFuel || '—'}`,
+      18,
+      rowY
+    );
+    rowY += 5.5;
+  }
+  if (checkoutNoteLine.length > 0) {
+    doc.text(checkoutNoteLine, 18, rowY);
+    rowY += checkoutNoteLine.length * 4.2;
+  }
+  if (checkinNoteLine.length > 0) {
+    doc.text(checkinNoteLine, 18, rowY);
+  }
+
+  y += boxHeight + 8;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(13, 110, 94);
@@ -498,12 +532,12 @@ export function buildPaymentReceiptPdfDoc(params: {
   return { doc, filename: `RECU_${(payment.reference || payment.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf` };
 }
 
-export function generateInvoicePdf(params: Parameters<typeof buildInvoicePdfDoc>[0]) {
+export async function generateInvoicePdf(params: Parameters<typeof buildInvoicePdfDoc>[0]) {
   const { doc, filename } = buildInvoicePdfDoc(params);
-  doc.save(filename);
+  return savePdfFile(doc, filename);
 }
 
-export function generateContractPdf(params: Parameters<typeof buildContractPdfDoc>[0]) {
+export async function generateContractPdf(params: Parameters<typeof buildContractPdfDoc>[0]) {
   const { doc, filename } = buildContractPdfDoc(params);
-  doc.save(filename);
+  return savePdfFile(doc, filename);
 }

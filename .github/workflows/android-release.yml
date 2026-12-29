@@ -135,6 +135,25 @@ jobs:
           EOF
           echo "apply from: 'compile-options-patch.gradle'" >> android/app/build.gradle
 
+          python3 - <<'PY'
+          import json, os, pathlib, re
+
+          pkg = json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))
+          ver = str(pkg.get("version", "1.1.0")).strip()
+          parts = [int(p) for p in re.findall(r"\d+", ver)[:3]]
+          while len(parts) < 3:
+              parts.append(0)
+          run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1")
+          version_code = parts[0] * 10000 + parts[1] * 100 + parts[2] + run_num
+
+          gradle_path = pathlib.Path("android/app/build.gradle")
+          txt = gradle_path.read_text(encoding="utf-8")
+          txt = re.sub(r"versionCode\s+\d+", f"versionCode {version_code}", txt, count=1)
+          txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "{ver}"', txt, count=1)
+          gradle_path.write_text(txt, encoding="utf-8")
+          print(f"Android versioning appliqué : versionName={ver}, versionCode={version_code}")
+          PY
+
       - name: Générer et copier les icônes lanceur Android (mipmap + adaptatives)
         run: |
           SRC_ICON="public/pwa-512x512.png"

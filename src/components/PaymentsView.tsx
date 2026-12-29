@@ -13,6 +13,7 @@ import {
   generateId,
   todayISO,
 } from '../lib/format';
+import { buildReceiptHtml } from '../lib/documentHtml';
 import { buildPaymentReceiptPdfDoc } from '../lib/pdfGenerator';
 import type { Payment, PaymentMethod, PaymentType } from '../types';
 import { KpiCard } from './ui/KpiCard';
@@ -32,11 +33,13 @@ export const PaymentsView: React.FC = () => {
     title: string;
     filename: string;
     doc: jsPDF;
+    previewHtml: string;
     share?: {
       subject: string;
       body: string;
       whatsappUrl: string;
       gmailUrl: string;
+      mailtoUrl?: string;
     } | null;
   } | null>(null);
 
@@ -99,6 +102,12 @@ export const PaymentsView: React.FC = () => {
       reservation: r,
       client: c,
     });
+    const previewHtml = buildReceiptHtml({
+      agency,
+      payment: p,
+      reservation: r,
+      client: c,
+    });
     const paidNet = computePaymentTotals(r.id, payments).paidNet;
     const share = v
       ? buildShareMessage({
@@ -116,6 +125,7 @@ export const PaymentsView: React.FC = () => {
       title: `Reçu ${p.reference || p.id.slice(-6).toUpperCase()}`,
       filename,
       doc,
+      previewHtml,
       share: share || null,
     });
   };
@@ -165,8 +175,8 @@ export const PaymentsView: React.FC = () => {
     }, 0);
   }, [filtered]);
 
-  const handleExport = () => {
-    exportToCsv(
+  const handleExport = async () => {
+    const res = await exportToCsv(
       `paiements_madafleet_${todayISO()}.csv`,
       ['Date', 'Réservation', 'Client', 'Type', 'Mode', 'Référence', 'Montant (Ar)'],
       filtered.map((p) => {
@@ -183,6 +193,11 @@ export const PaymentsView: React.FC = () => {
         ];
       })
     );
+    if (res.ok) {
+      pushToast(`Export CSV enregistré : ${res.locationLabel || 'paiements_madafleet.csv'}`, 'success');
+    } else {
+      pushToast('Impossible d’exporter le fichier CSV.', 'error');
+    }
   };
 
   return (
@@ -488,9 +503,11 @@ export const PaymentsView: React.FC = () => {
         onClose={() => setPreviewDoc(null)}
         title={previewDoc?.title || ''}
         doc={previewDoc?.doc || null}
+        previewHtml={previewDoc?.previewHtml || ''}
         filename={previewDoc?.filename || 'recu.pdf'}
         share={previewDoc?.share || null}
         onCopied={() => pushToast('Texte d’envoi copié.', 'success')}
+        onNotify={(msg, type) => pushToast(msg, type)}
       />
     </div>
   );

@@ -19,6 +19,7 @@ import {
   formatDateFR,
   todayISO,
 } from '../lib/format';
+import { buildContractHtml, buildInvoiceHtml } from '../lib/documentHtml';
 import { buildContractPdfDoc, buildInvoicePdfDoc } from '../lib/pdfGenerator';
 import { SignaturePad } from './ui/SignaturePad';
 import { PdfPreviewModal } from './ui/PdfPreviewModal';
@@ -62,11 +63,13 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
     title: string;
     filename: string;
     doc: jsPDF;
+    previewHtml: string;
     share?: {
       subject: string;
       body: string;
       whatsappUrl: string;
       gmailUrl: string;
+      mailtoUrl?: string;
     } | null;
   } | null>(null);
 
@@ -149,25 +152,37 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
         invoiceIssuedAt: todayISO(),
       };
     }
+    const sigChanged =
+      invClientSig !== (selected.invoiceClientSignature || '') ||
+      invAgentSig !== (selected.invoiceAgentSignature || '');
     updated = {
       ...updated,
       invoiceClientSignature: invClientSig,
       invoiceAgentSignature: invAgentSig,
       invoiceSigned: Boolean(invClientSig),
     };
+    if (sigChanged) {
+      await saveReservation(updated);
+    }
     const { doc, filename } = buildInvoicePdfDoc({ agency, reservation: updated, vehicle, client, payments });
+    const previewHtml = buildInvoiceHtml({ agency, reservation: updated, vehicle, client, payments });
     const share = getShare('facture', updated);
     const ref = updated.invoiceNumber || updated.provisionalInvoiceNumber || updated.code;
     setPreviewDoc({
       title: `Facture ${ref}`,
       filename,
       doc,
+      previewHtml,
       share: share || null,
     });
   };
 
-  const handlePreviewContract = () => {
+  const handlePreviewContract = async () => {
     if (!selected || !vehicle || !client) return;
+    const sigOrTermsChanged =
+      clientSig !== (selected.clientSignature || '') ||
+      agentSig !== (selected.agentSignature || '') ||
+      termsDraft !== (selected.contractTermsSnapshot || agency.contractTerms);
     const updated = {
       ...selected,
       clientSignature: clientSig,
@@ -175,12 +190,17 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
       contractSigned: Boolean(clientSig),
       contractTermsSnapshot: termsDraft,
     };
+    if (sigOrTermsChanged) {
+      await saveReservation(updated);
+    }
     const { doc, filename } = buildContractPdfDoc({ agency, reservation: updated, vehicle, client });
+    const previewHtml = buildContractHtml({ agency, reservation: updated, vehicle, client });
     const share = getShare('contrat', updated);
     setPreviewDoc({
       title: `Contrat ${selected.code}`,
       filename,
       doc,
+      previewHtml,
       share: share || null,
     });
   };
@@ -315,7 +335,7 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
                 </div>
               </div>
 
-              {/* Quick WhatsApp / Gmail transfer buttons */}
+              {/* Quick WhatsApp / Email / Gmail transfer buttons */}
               {currentShare && (
                 <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-100 rounded-xl p-3">
                   <span className="text-xs text-slate-600 mr-auto">
@@ -331,13 +351,20 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
                     <span>WhatsApp</span>
                   </a>
                   <a
-                    href={currentShare.gmailUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={currentShare.mailtoUrl}
                     className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
                   >
                     <Mail className="w-3.5 h-3.5" />
-                    <span>Gmail</span>
+                    <span>Email / Gmail</span>
+                  </a>
+                  <a
+                    href={currentShare.gmailUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-100"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Gmail Web</span>
                   </a>
                 </div>
               )}
@@ -422,9 +449,11 @@ export const DocumentsView: React.FC<Props> = ({ initialReservationId }) => {
         onClose={() => setPreviewDoc(null)}
         title={previewDoc?.title || ''}
         doc={previewDoc?.doc || null}
+        previewHtml={previewDoc?.previewHtml || ''}
         filename={previewDoc?.filename || 'document.pdf'}
         share={previewDoc?.share || null}
         onCopied={() => pushToast('Texte d’envoi copié.', 'success')}
+        onNotify={(msg, type) => pushToast(msg, type)}
       />
     </div>
   );

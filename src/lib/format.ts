@@ -1,3 +1,4 @@
+import { saveCsvFile } from './nativeFiles';
 import type {
   AgencySettings,
   Client,
@@ -260,7 +261,7 @@ export function buildShareMessage(params: {
   allReservations: Reservation[];
   paidNet: number;
   kind: 'facture' | 'contrat' | 'recu';
-}): { subject: string; body: string; whatsappUrl: string; gmailUrl: string } {
+}): { subject: string; body: string; whatsappUrl: string; gmailUrl: string; mailtoUrl: string } {
   const { agency, reservation, vehicle, client, allReservations, paidNet, kind } = params;
   const docRef =
     kind === 'facture'
@@ -302,8 +303,9 @@ export function buildShareMessage(params: {
   const phoneClean = (client.phone || '').replace(/[^\d]/g, '');
   const whatsappUrl = `https://wa.me/${phoneClean}?text=${encodeURIComponent(body)}`;
   const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(client.email || '')}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const mailtoUrl = `mailto:${encodeURIComponent(client.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
-  return { subject, body, whatsappUrl, gmailUrl };
+  return { subject, body, whatsappUrl, gmailUrl, mailtoUrl };
 }
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -370,7 +372,11 @@ export async function compressImageToDataUrl(file: File, maxWidth = 720, quality
   });
 }
 
-export function exportToCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+export function exportToCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number)[][]
+): Promise<{ ok: boolean; locationLabel?: string }> {
   const escape = (val: string | number) => {
     const str = String(val ?? '');
     if (str.includes(';') || str.includes('"') || str.includes('\n')) {
@@ -379,11 +385,5 @@ export function exportToCsv(filename: string, headers: string[], rows: (string |
     return str;
   };
   const csv = [headers.map(escape).join(';'), ...rows.map((r) => r.map(escape).join(';'))].join('\n');
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  return saveCsvFile(filename, '\uFEFF' + csv);
 }

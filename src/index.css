@@ -64,7 +64,34 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
   .no-print {
     display: none !important;
   }
+
+  body.madafleet-printing {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.madafleet-printing #root {
+    display: none !important;
+  }
+
+  #madafleet-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+#madafleet-print-sheet {
+  display: none;
 }

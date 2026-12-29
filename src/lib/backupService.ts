@@ -168,7 +168,16 @@ export function formatBackupFilename(prefix = 'madafleet-backup'): string {
   return `${prefix}-${stamp}.json`;
 }
 
-export function downloadJsonBackup(payload: MadaFleetBackupPayload, filename = formatBackupFilename()): void {
+export async function downloadJsonBackup(
+  payload: MadaFleetBackupPayload,
+  filename = formatBackupFilename()
+): Promise<{ ok: boolean; locationLabel?: string }> {
+  if (isCapacitorNativeAndroid()) {
+    const res = await tryWriteCapacitorDownloadBackup(payload, filename);
+    if (res.ok) {
+      return { ok: true, locationLabel: res.path || `Download/backup/${filename}` };
+    }
+  }
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -179,6 +188,7 @@ export function downloadJsonBackup(payload: MadaFleetBackupPayload, filename = f
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { ok: true, locationLabel: filename };
 }
 
 export async function parseBackupFile(file: File): Promise<MadaFleetBackupPayload> {

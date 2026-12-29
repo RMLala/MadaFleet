@@ -203,11 +203,16 @@ export const SettingsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Synchro & Réglages</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Sauvegarde Cloud, licence, TVA optionnelle, alertes push automatiques et gestion des données.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Synchro & Réglages</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Sauvegarde Cloud, licence, TVA optionnelle, alertes push automatiques et gestion des données.
+          </p>
+        </div>
+        <span className="text-xs font-mono text-slate-500 bg-slate-100 px-2.5 py-1 rounded-md">
+          MadaFleet v{APP_IDENTIFIERS.version}
+        </span>
       </div>
 
       {/* Tabs */}

@@ -233,12 +233,45 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
     });
   };
 
-  const handleExport = () => {
-    exportToCsv(
+  const handleExportExpenses = async () => {
+    const res = await exportToCsv(
+      `depenses_madafleet_${todayISO()}.csv`,
+      ['Date', 'Libellé', 'Catégorie', 'Mode', 'Véhicule', 'Statut', 'Montant (Ar)'],
+      filteredExpenses.map((e) => {
+        const v = vehicles.find((x) => x.id === e.vehicleId);
+        return [
+          e.date,
+          e.label,
+          EXPENSE_LABELS[e.category],
+          PAYMENT_METHOD_LABELS[e.method],
+          v ? `${v.brand} ${v.model} (${v.plate})` : 'Charge générale',
+          e.paid === false ? 'Impayée' : 'Payée',
+          e.amount,
+        ];
+      })
+    );
+    if (res.ok) {
+      pushToast(`Export CSV dépenses enregistré : ${res.locationLabel || 'depenses.csv'}`, 'success');
+    } else {
+      pushToast('Impossible d’exporter le CSV des dépenses.', 'error');
+    }
+  };
+
+  const handleExport = async () => {
+    if (sectionTab === 'depenses') {
+      await handleExportExpenses();
+      return;
+    }
+    const res = await exportToCsv(
       `rentabilite_flotte_${todayISO()}.csv`,
       ['Véhicule', 'Plaque', 'CA HT (Ar)', 'Coûts (Ar)', 'Marge nette (Ar)', 'Jours loués', 'Occupation (%)'],
       vehicleProfitability.map((v) => [v.name, v.plate, v.ca, v.costs, v.margin, v.daysRented, v.occupancy])
     );
+    if (res.ok) {
+      pushToast(`Export CSV enregistré : ${res.locationLabel || 'rentabilite_flotte.csv'}`, 'success');
+    } else {
+      pushToast('Impossible d’exporter le fichier CSV.', 'error');
+    }
   };
 
   return (
@@ -559,7 +592,19 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
       {(sectionTab === 'global' || sectionTab === 'depenses') && (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <span className="text-sm font-semibold text-slate-900">Journal des dépenses ({filteredExpenses.length})</span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-sm font-semibold text-slate-900">Journal des dépenses ({filteredExpenses.length})</span>
+            {filteredExpenses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportExpenses}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full sm:w-auto">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />

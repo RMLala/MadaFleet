@@ -30,7 +30,8 @@ import {
   generateId,
   todayISO,
 } from '../lib/format';
-import { buildInvoicePdfDoc } from '../lib/pdfGenerator';
+import { buildContractHtml, buildInvoiceHtml } from '../lib/documentHtml';
+import { buildContractPdfDoc, buildInvoicePdfDoc } from '../lib/pdfGenerator';
 import type { Reservation, ReservationStatus } from '../types';
 import { Modal } from './ui/Modal';
 import { PdfPreviewModal } from './ui/PdfPreviewModal';
@@ -76,11 +77,13 @@ export const ReservationsView: React.FC<Props> = ({
     title: string;
     filename: string;
     doc: jsPDF;
+    previewHtml: string;
     share?: {
       subject: string;
       body: string;
       whatsappUrl: string;
       gmailUrl: string;
+      mailtoUrl?: string;
     } | null;
   } | null>(null);
 
@@ -379,6 +382,7 @@ export const ReservationsView: React.FC<Props> = ({
       };
     }
     const { doc, filename } = buildInvoicePdfDoc({ agency, reservation: updated, vehicle: v, client: c, payments });
+    const previewHtml = buildInvoiceHtml({ agency, reservation: updated, vehicle: v, client: c, payments });
     const paidNet = computePaymentTotals(updated.id, payments).paidNet;
     const share = buildShareMessage({
       agency,
@@ -394,6 +398,32 @@ export const ReservationsView: React.FC<Props> = ({
       title: `Facture ${ref}`,
       filename,
       doc,
+      previewHtml,
+      share,
+    });
+  };
+
+  const handlePreviewContract = (r: Reservation) => {
+    const v = vehicles.find((x) => x.id === r.vehicleId);
+    const c = clients.find((x) => x.id === r.clientId);
+    if (!v || !c) return;
+    const { doc, filename } = buildContractPdfDoc({ agency, reservation: r, vehicle: v, client: c });
+    const previewHtml = buildContractHtml({ agency, reservation: r, vehicle: v, client: c });
+    const paidNet = computePaymentTotals(r.id, payments).paidNet;
+    const share = buildShareMessage({
+      agency,
+      reservation: r,
+      vehicle: v,
+      client: c,
+      allReservations: reservations,
+      paidNet,
+      kind: 'contrat',
+    });
+    setPreviewDoc({
+      title: `Contrat ${r.code}`,
+      filename,
+      doc,
+      previewHtml,
       share,
     });
   };
@@ -672,11 +702,19 @@ export const ReservationsView: React.FC<Props> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handlePreviewContract(r)}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Contrat PDF</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handlePreviewInvoice(r)}
                     className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>Aperçu & Envoi</span>
+                    <span>Facture PDF</span>
                   </button>
                   {r.status === 'confirmee' && (
                     <button
@@ -1096,9 +1134,11 @@ export const ReservationsView: React.FC<Props> = ({
         onClose={() => setPreviewDoc(null)}
         title={previewDoc?.title || ''}
         doc={previewDoc?.doc || null}
+        previewHtml={previewDoc?.previewHtml || ''}
         filename={previewDoc?.filename || 'facture.pdf'}
         share={previewDoc?.share || null}
         onCopied={() => pushToast('Texte d’envoi copié.', 'success')}
+        onNotify={(msg, type) => pushToast(msg, type)}
       />
     </div>
   );
