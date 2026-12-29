@@ -119,10 +119,10 @@ const AppShell: React.FC = () => {
   const bottomTabs: AppRoute[] = ['dashboard', 'reservations', 'planning', 'finance'];
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex">
+    <div className="min-h-dvh w-full max-w-full bg-[#F7F8FA] flex overflow-x-clip">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 lg:h-dvh bg-white border-r border-slate-200 z-30">
+        <div className="px-4 py-3.5 border-b border-slate-100 flex items-center gap-3 shrink-0">
           <img
             src="/pwa-192x192.png"
             alt="MadaFleet"
@@ -134,10 +134,10 @@ const AppShell: React.FC = () => {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+        <nav className="flex-1 px-2.5 py-3 space-y-3.5 overflow-y-auto overscroll-contain">
           {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-1">
-              <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div key={group.title} className="space-y-0.5">
+              <div className="px-3 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
                 {group.title}
               </div>
               {group.items.map((item) => {
@@ -149,7 +149,7 @@ const AppShell: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => navigate(item.id)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-[#0D6E5E]/10 text-[#0D6E5E]'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -169,7 +169,7 @@ const AppShell: React.FC = () => {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 space-y-2.5">
+        <div className="p-3 border-t border-slate-100 space-y-2 shrink-0 bg-white">
           <button
             type="button"
             onClick={() => navigate('settings')}
@@ -218,8 +218,8 @@ const AppShell: React.FC = () => {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="lg:hidden sticky top-0 z-30 h-13 px-4 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center justify-between gap-3 pt-safe">
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 w-full">
+        <header className="lg:hidden sticky top-0 z-30 min-h-[56px] py-2 bg-white/95 backdrop-blur border-b border-slate-200 flex items-center justify-between gap-3 pt-safe safe-x">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/pwa-192x192.png"
@@ -254,7 +254,7 @@ const AppShell: React.FC = () => {
 
         {(licenseInfo.status === 'trial' || licenseInfo.status === 'expired') && (
           <div
-            className={`px-4 sm:px-6 lg:px-8 py-2 text-xs flex flex-wrap items-center justify-between gap-2 border-b ${
+            className={`px-4 sm:px-6 lg:px-8 xl:px-10 py-2 text-xs flex flex-wrap items-center justify-between gap-2 border-b ${
               licenseInfo.status === 'expired'
                 ? 'bg-amber-50 border-amber-200 text-amber-900'
                 : 'bg-[#F2F8F6] border-[#CFE5DF] text-[#0B5A4D]'
@@ -316,7 +316,7 @@ const AppShell: React.FC = () => {
           </div>
         )}
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 lg:px-8 xl:px-10 py-4 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10 max-w-[1600px] w-full mx-auto">
           {route === 'dashboard' && (
             <DashboardView
               onNavigate={navigate}
@@ -350,8 +350,8 @@ const AppShell: React.FC = () => {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe">
-        <div className="grid grid-cols-5 h-15">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div className="grid grid-cols-5 min-h-[60px]">
           {([
             { id: 'dashboard', label: 'Tableau', icon: LayoutDashboard },
             { id: 'reservations', label: 'Réservations', icon: ClipboardList },
@@ -447,7 +447,7 @@ const AppShell: React.FC = () => {
 
       {/* Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 max-w-sm ml-auto pointer-events-none">
+        <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 max-w-sm ml-auto pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}

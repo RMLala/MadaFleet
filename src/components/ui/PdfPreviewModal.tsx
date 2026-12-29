@@ -148,12 +148,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 sm:p-4 no-print"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 pt-[env(safe-area-inset-top)] sm:p-4 no-print"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="w-full max-w-5xl max-h-[94vh] flex flex-col bg-white rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+        <div className="w-full max-w-5xl max-h-[94dvh] flex flex-col bg-white rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden pb-safe">
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-3.5 border-b border-slate-100">
             <div className="min-w-0 flex-1">

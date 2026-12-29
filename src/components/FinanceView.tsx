@@ -329,7 +329,7 @@ export const FinanceView: React.FC<Props> = ({ onNavigate }) => {
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           1 · Compte de résultat (Exploitation)
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4 items-stretch">
           <KpiCard
             label="Chiffre d’affaires (HT)"
             value={formatAr(finance.caHT)}

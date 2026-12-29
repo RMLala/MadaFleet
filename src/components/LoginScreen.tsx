@@ -41,7 +41,7 @@ export const LoginScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-12 bg-[#F7F8FA]">
+    <div className="min-h-dvh w-full grid lg:grid-cols-12 bg-[#F7F8FA] pt-safe-bare pb-safe">
       {/* Left visual panel */}
       <div className="relative hidden lg:flex lg:col-span-7 overflow-hidden bg-slate-900">
         <img

@@ -230,7 +230,7 @@ export const PaymentsView: React.FC = () => {
       </div>
 
       {/* Summary strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4 items-stretch">
         <KpiCard
           label="Revenus nets encaissés"
           value={formatAr(totals.revenue)}

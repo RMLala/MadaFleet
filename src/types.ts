@@ -335,5 +335,5 @@ export const DEFAULT_MAINTENANCE_CATEGORIES = [
 export const APP_IDENTIFIERS = {
   androidPackageId: 'mg.rmlala.madafleet',
   appName: 'MadaFleet',
-  version: '1.1.0',
+  version: '1.1.1',
 } as const;
